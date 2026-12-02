@@ -326,12 +326,15 @@ async function main() {
           data: { granted: false, effectiveTo: now },
         });
       }
+      const fleetScope = moduleId === 'fleet' && profile.roleId === rid(siteEng)
+        ? { scopeType: 'PROJECT' as const, scopeValue: null }
+        : undefined;
       for (const action of actions) {
         const actionScope = moduleId === 'daily_report' &&
           profile.roleId === rid(foreman) &&
           ['create', 'submit'].includes(action)
           ? { scopeType: 'PROJECT' as const, scopeValue: null }
-          : reportScope || incentiveScope;
+          : reportScope || incentiveScope || fleetScope;
         await grant(
           profile.roleId,
           `module.${moduleId}.${action}`,

@@ -1167,7 +1167,8 @@ export default function DailyReportModule({ projectId, onProjectChange, onDirty 
                   accept="image/*,video/*"
                   capture="environment"
                   onChange={(e) => {
-                    setReportFiles((previous) => [...previous, ...Array.from(e.target.files || [])]);
+                    const files = Array.from(e.currentTarget.files || []);
+                    setReportFiles((previous) => [...previous, ...files]);
                     e.currentTarget.value = '';
                   }}
                   className="sr-only"
@@ -1180,7 +1181,8 @@ export default function DailyReportModule({ projectId, onProjectChange, onDirty 
                   multiple
                   accept=".jpg,.jpeg,.png,.webp,.gif,.bmp,.tif,.tiff,.avif,.heic,.heif,.mp4,.m4v,.mov,.webm,.avi,.mkv,.wmv,image/*,video/*"
                   onChange={(e) => {
-                    setReportFiles((previous) => [...previous, ...Array.from(e.target.files || [])]);
+                    const files = Array.from(e.currentTarget.files || []);
+                    setReportFiles((previous) => [...previous, ...files]);
                     e.currentTarget.value = '';
                   }}
                   className="sr-only"

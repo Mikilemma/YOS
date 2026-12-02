@@ -1,5 +1,5 @@
-import { execSync } from 'child_process';
-import { existsSync } from 'fs';
+import { execFileSync, execSync } from 'child_process';
+import { closeSync, existsSync, mkdirSync, openSync } from 'fs';
 import path from 'path';
 import { getDatabaseUrl } from './database-url';
 
@@ -17,6 +17,8 @@ export async function initializeDatabase() {
       
       if (!dbExists) {
         console.log('[STARTUP] Creating new SQLite database...');
+        mkdirSync(path.dirname(dbPath), { recursive: true });
+        closeSync(openSync(dbPath, 'a'));
       }
     }
 
@@ -40,11 +42,16 @@ export async function initializeDatabase() {
 
       if (!adminExists) {
         console.log('[STARTUP] Seeding demo data...');
-        execSync('npx prisma db seed', { 
-          stdio: 'inherit',
-          cwd: process.cwd(),
-          env: { ...process.env, DATABASE_URL: getDatabaseUrl() }
-        });
+        // The Docker runner contains the compiled seeds and no tsconfig or src tree.
+        for (const seed of ['seed', 'seed_permissions']) {
+          const args = __filename.endsWith('.js')
+            ? [path.resolve(__dirname, '../prisma', seed + '.js')]
+            : ['-r', 'ts-node/register', path.resolve('prisma', seed + '.ts')];
+          execFileSync(process.execPath, args, {
+            stdio: 'inherit',
+            env: { ...process.env, DATABASE_URL: dbUrl, YOS_DATABASE_URL: dbUrl },
+          });
+        }
         console.log('[STARTUP] Demo data seeded successfully');
       } else {
         console.log('[STARTUP] Admin user already exists, skipping seed');

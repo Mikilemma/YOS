@@ -1805,17 +1805,22 @@ if (portalDir) {
 
 const PORT = process.env.PORT || 3001;
 
-let server: any;
-
-// Initialize database before starting server
-initializeDatabase().then(() => {
-  server = app.listen(PORT, () => {
+function listen() {
+  return app.listen(PORT, () => {
     console.log(`[YOS CORE API] Server active on http://localhost:${PORT}`);
   });
-}).catch((error) => {
-  console.error('[YOS CORE API] Failed to initialize database:', error);
-  process.exit(1);
-});
+}
+
+// Embedded workflow tests supply their own initialized database.
+let server: ReturnType<typeof listen>;
+if (require.main === module) {
+  initializeDatabase().then(() => { server = listen(); }).catch((error) => {
+    console.error('[YOS CORE API] Failed to initialize database:', error);
+    process.exit(1);
+  });
+} else {
+  server = listen();
+}
 
 export { server };
 export default app;
