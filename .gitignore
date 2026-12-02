@@ -1,0 +1,150 @@
+# ============================================================
+# YOS Git Ignore - Keep only essential code and config
+# ============================================================
+
+# ============================================================
+# Dependencies & Build Output
+# ============================================================
+node_modules/
+.pnp
+.pnp.js
+dist/
+build/
+.next/
+out/
+*.tsbuildinfo
+
+# ============================================================
+# Database Files (Local Development)
+# ============================================================
+*.db
+*.db-journal
+yos-core/prisma/*.db
+yos-core/prisma/*.db-journal
+backups/
+yos-core/backups/
+
+# ============================================================
+# Environment Variables (Secrets)
+# ============================================================
+.env
+.env.local
+.env.development.local
+.env.test.local
+.env.production.local
+
+# ============================================================
+# Logs
+# ============================================================
+logs/
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+lerna-debug.log*
+.pnpm-debug.log*
+
+# ============================================================
+# OS & Editor Files
+# ============================================================
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.project
+.classpath
+.c9/
+*.launch
+.settings/
+*.sublime-workspace
+
+# ============================================================
+# Android Build Output
+# ============================================================
+yos-web/android-shell/assets/
+yos-web/android-shell/build/
+yos-web/android/app/build/
+yos-web/android/.gradle/
+yos-web/android/local.properties
+
+# ============================================================
+# IDE & Temporary Files
+# ============================================================
+.cache/
+.eslintcache
+.stylelintcache
+.turbo/
+.turbopack/
+
+# ============================================================
+# Testing
+# ============================================================
+coverage/
+.nyc_output/
+*.lcov
+
+# ============================================================
+# Documentation & Media (Non-Essential)
+# ============================================================
+*.pdf
+*.doc
+*.docx
+*.xls
+*.xlsx
+*.ppt
+*.pptx
+*.jpg
+*.jpeg
+*.png
+*.gif
+*.mp4
+*.webm
+!yos-web/public/yafra-logo.jpg
+!yos-web/public/icon-192.png
+!yos-web/public/icon-512.png
+*.zip
+*.rar
+*.tar.gz
+
+# ============================================================
+# Project-Specific Non-Essential Files
+# ============================================================
+_cleanup.py
+_ctx.txt
+convert_to_pdf.py
+design-taste-SKILL.md
+q-dev-chat-*.md
+COMMERCIAL_PRICING_ANALYSIS.md
+PAYMENT_PROPOSAL*.md
+PAYMENT_PROPOSAL*.html
+Project Staff Incentive Payment Guideline*.pdf
+Sep 07, 2026 New incentive package*.pdf
+TOR_YAFRA_OPERATING SYSTEM.pdf
+TOR_YAFRA_OPERATING_SYSTEM*.md
+YAFRA_Weekly Turnover Report*.xls
+YOS_User_Guide.pdf
+YOS_User_Operations_and_Administration_Manual.md
+Yafra brand guideline*.pdf
+YOS.rar
+bt36.zip
+photo_*.jpg
+incentive-*.png
+*_test.log
+lan_start.log
+core_lan.log
+UsersmarkoAppDataLocalTempyos-vdochrome_test.log
+
+# ============================================================
+# Uploads & User-Generated Content
+# ============================================================
+yos-core/uploads/
+yos-web/uploads/
+
+# ============================================================
+# Misc
+# ============================================================
+.freebuff/
+.git/
