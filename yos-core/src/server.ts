@@ -5,6 +5,7 @@ import { existsSync } from 'fs';
 import path from 'path';
 import * as bcrypt from 'bcryptjs';
 import prisma from './prisma';
+import { initializeDatabase } from './startup';
 import {
   authenticateToken,
   optionalAuth,
@@ -1803,8 +1804,15 @@ if (portalDir) {
 }
 
 const PORT = process.env.PORT || 3001;
-export const server = app.listen(PORT, () => {
-  console.log(`[YOS CORE API] Server active on http://localhost:${PORT}`);
+
+// Initialize database before starting server
+initializeDatabase().then(() => {
+  export const server = app.listen(PORT, () => {
+    console.log(`[YOS CORE API] Server active on http://localhost:${PORT}`);
+  });
+}).catch((error) => {
+  console.error('[YOS CORE API] Failed to initialize database:', error);
+  process.exit(1);
 });
 
 export default app;
