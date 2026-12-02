@@ -6,7 +6,7 @@ COPY yos-web/package*.json ./
 RUN npm ci
 
 COPY yos-web/ ./
-RUN npm run build
+RUN YOS_MOBILE=1 npm run build
 
 # Build backend (Express)
 FROM node:20-alpine AS backend-builder
@@ -39,8 +39,7 @@ COPY --from=backend-builder /app/yos-core/dist ./dist
 COPY --from=backend-builder /app/yos-core/prisma ./prisma
 
 # Copy frontend build output to be served by backend
-COPY --from=frontend-builder /app/yos-web/.next ./yos-web/.next
-COPY --from=frontend-builder /app/yos-web/public ./yos-web/public
+COPY --from=frontend-builder /app/yos-web/out ./public
 
 EXPOSE 3001
 CMD ["node", "dist/src/server.js"]
