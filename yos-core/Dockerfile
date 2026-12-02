@@ -41,5 +41,9 @@ COPY --from=backend-builder /app/yos-core/prisma ./prisma
 # Copy frontend build output to be served by backend
 COPY --from=frontend-builder /app/yos-web/out ./public
 
+# Initialize database and seed demo data
+RUN npm run prisma:push || true
+RUN npm run prisma:seed || true
+
 EXPOSE 3001
 CMD ["node", "dist/src/server.js"]
