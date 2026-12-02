@@ -1,11 +1,19 @@
 import { PrismaClient } from '@prisma/client';
 import * as bcrypt from 'bcryptjs';
-import { getDatabaseUrl } from '../src/database-url';
+import path from 'path';
+
+function getDatabaseUrl(): string {
+  if (process.env.DATABASE_URL) return process.env.DATABASE_URL;
+  if (process.env.YOS_DATABASE_URL) return process.env.YOS_DATABASE_URL;
+  const databasePath = path.resolve(process.cwd(), 'prisma', 'yos_dev.db').replace(/\\/g, '/');
+  return `file:${databasePath}`;
+}
 
 const prisma = new PrismaClient({ datasourceUrl: getDatabaseUrl() });
 
 async function main() {
-  console.log('Seeding YOS Core System Data...');
+  console.log('[SEED] Starting YOS Core System Data seeding...');
+  console.log('[SEED] Database URL:', getDatabaseUrl());
 
   // 1. ROLES (11 Hierarchy Levels)
   const rolesData = [
@@ -31,7 +39,7 @@ async function main() {
     });
     roleMap[r.roleName] = role.id;
   }
-  console.log('Roles seeded.');
+  console.log('[SEED] Roles seeded.');
 
   // 2. DEPARTMENTS
   const deptsData = [
@@ -53,7 +61,7 @@ async function main() {
     });
     deptMap[d.code] = dept.id;
   }
-  console.log('Departments seeded.');
+  console.log('[SEED] Departments seeded.');
 
   // 3. CORE USERS
   const defaultPassword = await bcrypt.hash('Yafra2026!', 10);
@@ -92,7 +100,7 @@ async function main() {
     });
     userMap[u.username] = user.id;
   }
-  console.log('Users seeded with credentials (default password: Yafra2026!).');
+  console.log('[SEED] Users seeded with credentials (default password: Yafra2026!).');
 
   // 4. YAFRA ACTUAL EQUIPMENT FLEET (From Company Profile)
   const fleetData = [
@@ -123,45 +131,49 @@ async function main() {
       },
     });
   }
-  console.log('Equipment fleet assets seeded.');
+  console.log('[SEED] Equipment fleet assets seeded.');
 
   // 5. INCENTIVE RATES (Direct from Destin / Yafra Guideline)
   const ratesData = [
-    // Piling (Soil & Weathered Rock)
-    { activityType: 'PILING', soilCondition: 'SOIL_WEATHERED_ROCK', roleName: 'Site Manager', rateEtb: 3.50, unitType: 'PER_METER', distributionBasis: 'INDIVIDUAL', appraisalFactor: 1.0 },
-    { activityType: 'PILING', soilCondition: 'SOIL_WEATHERED_ROCK', roleName: 'Site Engineer', rateEtb: 6.00, unitType: 'PER_METER', distributionBasis: 'INDIVIDUAL', appraisalFactor: 1.0 },
-    { activityType: 'PILING', soilCondition: 'SOIL_WEATHERED_ROCK', roleName: 'Foreman', rateEtb: 5.00, unitType: 'PER_METER', distributionBasis: 'INDIVIDUAL', appraisalFactor: 1.0 },
-    { activityType: 'PILING', soilCondition: 'SOIL_WEATHERED_ROCK', roleName: 'Rig Operator', rateEtb: 13.00, unitType: 'PER_METER', distributionBasis: 'INDIVIDUAL', appraisalFactor: 0.5 },
-    { activityType: 'PILING', soilCondition: 'SOIL_WEATHERED_ROCK', roleName: 'Rig Assistant Crew', rateEtb: 7.00, unitType: 'PER_METER', distributionBasis: 'TEAM', appraisalFactor: 0.5 },
-    { activityType: 'PILING', soilCondition: 'SOIL_WEATHERED_ROCK', roleName: 'Senior Mechanic', rateEtb: 1.80, unitType: 'PER_METER', distributionBasis: 'INDIVIDUAL', appraisalFactor: 1.0 },
-    { activityType: 'PILING', soilCondition: 'SOIL_WEATHERED_ROCK', roleName: 'Mechanic', rateEtb: 1.50, unitType: 'PER_METER', distributionBasis: 'INDIVIDUAL', appraisalFactor: 1.0 },
-    { activityType: 'PILING', soilCondition: 'SOIL_WEATHERED_ROCK', roleName: 'Welder', rateEtb: 2.00, unitType: 'PER_METER', distributionBasis: 'INDIVIDUAL', appraisalFactor: 1.0 },
-
-    // Piling (Hard Rock)
-    { activityType: 'PILING', soilCondition: 'HARD_ROCK', roleName: 'Site Manager', rateEtb: 3.50, unitType: 'PER_METER', distributionBasis: 'INDIVIDUAL', appraisalFactor: 1.0 },
-    { activityType: 'PILING', soilCondition: 'HARD_ROCK', roleName: 'Site Engineer', rateEtb: 6.00, unitType: 'PER_METER', distributionBasis: 'INDIVIDUAL', appraisalFactor: 1.0 },
-    { activityType: 'PILING', soilCondition: 'HARD_ROCK', roleName: 'Foreman', rateEtb: 5.00, unitType: 'PER_METER', distributionBasis: 'INDIVIDUAL', appraisalFactor: 1.0 },
-    { activityType: 'PILING', soilCondition: 'HARD_ROCK', roleName: 'Rig Operator', rateEtb: 15.00, unitType: 'PER_METER', distributionBasis: 'INDIVIDUAL', appraisalFactor: 0.5 },
-    { activityType: 'PILING', soilCondition: 'HARD_ROCK', roleName: 'Rig Assistant Crew', rateEtb: 9.00, unitType: 'PER_METER', distributionBasis: 'TEAM', appraisalFactor: 0.5 },
-    { activityType: 'PILING', soilCondition: 'HARD_ROCK', roleName: 'Senior Mechanic', rateEtb: 2.50, unitType: 'PER_METER', distributionBasis: 'INDIVIDUAL', appraisalFactor: 1.0 },
-    { activityType: 'PILING', soilCondition: 'HARD_ROCK', roleName: 'Mechanic', rateEtb: 2.00, unitType: 'PER_METER', distributionBasis: 'INDIVIDUAL', appraisalFactor: 1.0 },
-    { activityType: 'PILING', soilCondition: 'HARD_ROCK', roleName: 'Welder', rateEtb: 3.00, unitType: 'PER_METER', distributionBasis: 'INDIVIDUAL', appraisalFactor: 1.0 },
-
-    // Anchoring (Flight Auger + DTH)
-    { activityType: 'ANCHORING', soilCondition: 'FLIGHT_AUGER_DTH', roleName: 'Site Engineer', rateEtb: 7.00, unitType: 'PER_METER', distributionBasis: 'INDIVIDUAL', appraisalFactor: 1.0 },
-    { activityType: 'ANCHORING', soilCondition: 'FLIGHT_AUGER_DTH', roleName: 'Rig Operator', rateEtb: 14.00, unitType: 'PER_METER', distributionBasis: 'INDIVIDUAL', appraisalFactor: 0.5 },
-    { activityType: 'ANCHORING', soilCondition: 'FLIGHT_AUGER_DTH', roleName: 'Rig Assistant Crew', rateEtb: 7.00, unitType: 'PER_METER', distributionBasis: 'TEAM', appraisalFactor: 0.5 },
-
-    // Shotcrete Tiers
-    { activityType: 'SHOTCRETE', productionTier: '<100', roleName: 'Shotcrete Crew', rateEtb: 20.00, unitType: 'PER_M2', distributionBasis: 'TEAM', appraisalFactor: 0.5 },
-    { activityType: 'SHOTCRETE', productionTier: '100-150', roleName: 'Shotcrete Crew', rateEtb: 40.00, unitType: 'PER_M2', distributionBasis: 'TEAM', appraisalFactor: 0.5 },
-    { activityType: 'SHOTCRETE', productionTier: '>150', roleName: 'Shotcrete Crew', rateEtb: 60.00, unitType: 'PER_M2', distributionBasis: 'TEAM', appraisalFactor: 0.5 },
+    { activityType: 'PILING', soilCondition: 'SOIL_WEATHERED_ROCK', productionTier: null, roleName: 'Site Manager', rateEtb: 3.50, unitType: 'PER_METER', distributionBasis: 'INDIVIDUAL', appraisalFactor: 1.0 },
+    { activityType: 'PILING', soilCondition: 'SOIL_WEATHERED_ROCK', productionTier: null, roleName: 'Site Engineer', rateEtb: 6.00, unitType: 'PER_METER', distributionBasis: 'INDIVIDUAL', appraisalFactor: 1.0 },
+    { activityType: 'PILING', soilCondition: 'SOIL_WEATHERED_ROCK', productionTier: null, roleName: 'Foreman', rateEtb: 5.00, unitType: 'PER_METER', distributionBasis: 'INDIVIDUAL', appraisalFactor: 1.0 },
+    { activityType: 'PILING', soilCondition: 'SOIL_WEATHERED_ROCK', productionTier: null, roleName: 'Rig Operator', rateEtb: 13.00, unitType: 'PER_METER', distributionBasis: 'INDIVIDUAL', appraisalFactor: 0.5 },
+    { activityType: 'PILING', soilCondition: 'SOIL_WEATHERED_ROCK', productionTier: null, roleName: 'Rig Assistant Crew', rateEtb: 7.00, unitType: 'PER_METER', distributionBasis: 'TEAM', appraisalFactor: 0.5 },
+    { activityType: 'PILING', soilCondition: 'SOIL_WEATHERED_ROCK', productionTier: null, roleName: 'Senior Mechanic', rateEtb: 1.80, unitType: 'PER_METER', distributionBasis: 'INDIVIDUAL', appraisalFactor: 1.0 },
+    { activityType: 'PILING', soilCondition: 'SOIL_WEATHERED_ROCK', productionTier: null, roleName: 'Mechanic', rateEtb: 1.50, unitType: 'PER_METER', distributionBasis: 'INDIVIDUAL', appraisalFactor: 1.0 },
+    { activityType: 'PILING', soilCondition: 'SOIL_WEATHERED_ROCK', productionTier: null, roleName: 'Welder', rateEtb: 2.00, unitType: 'PER_METER', distributionBasis: 'INDIVIDUAL', appraisalFactor: 1.0 },
+    { activityType: 'PILING', soilCondition: 'HARD_ROCK', productionTier: null, roleName: 'Site Manager', rateEtb: 3.50, unitType: 'PER_METER', distributionBasis: 'INDIVIDUAL', appraisalFactor: 1.0 },
+    { activityType: 'PILING', soilCondition: 'HARD_ROCK', productionTier: null, roleName: 'Site Engineer', rateEtb: 6.00, unitType: 'PER_METER', distributionBasis: 'INDIVIDUAL', appraisalFactor: 1.0 },
+    { activityType: 'PILING', soilCondition: 'HARD_ROCK', productionTier: null, roleName: 'Foreman', rateEtb: 5.00, unitType: 'PER_METER', distributionBasis: 'INDIVIDUAL', appraisalFactor: 1.0 },
+    { activityType: 'PILING', soilCondition: 'HARD_ROCK', productionTier: null, roleName: 'Rig Operator', rateEtb: 15.00, unitType: 'PER_METER', distributionBasis: 'INDIVIDUAL', appraisalFactor: 0.5 },
+    { activityType: 'PILING', soilCondition: 'HARD_ROCK', productionTier: null, roleName: 'Rig Assistant Crew', rateEtb: 9.00, unitType: 'PER_METER', distributionBasis: 'TEAM', appraisalFactor: 0.5 },
+    { activityType: 'PILING', soilCondition: 'HARD_ROCK', productionTier: null, roleName: 'Senior Mechanic', rateEtb: 2.50, unitType: 'PER_METER', distributionBasis: 'INDIVIDUAL', appraisalFactor: 1.0 },
+    { activityType: 'PILING', soilCondition: 'HARD_ROCK', productionTier: null, roleName: 'Mechanic', rateEtb: 2.00, unitType: 'PER_METER', distributionBasis: 'INDIVIDUAL', appraisalFactor: 1.0 },
+    { activityType: 'PILING', soilCondition: 'HARD_ROCK', productionTier: null, roleName: 'Welder', rateEtb: 3.00, unitType: 'PER_METER', distributionBasis: 'INDIVIDUAL', appraisalFactor: 1.0 },
+    { activityType: 'ANCHORING', soilCondition: 'FLIGHT_AUGER_DTH', productionTier: null, roleName: 'Site Engineer', rateEtb: 7.00, unitType: 'PER_METER', distributionBasis: 'INDIVIDUAL', appraisalFactor: 1.0 },
+    { activityType: 'ANCHORING', soilCondition: 'FLIGHT_AUGER_DTH', productionTier: null, roleName: 'Rig Operator', rateEtb: 14.00, unitType: 'PER_METER', distributionBasis: 'INDIVIDUAL', appraisalFactor: 0.5 },
+    { activityType: 'ANCHORING', soilCondition: 'FLIGHT_AUGER_DTH', productionTier: null, roleName: 'Rig Assistant Crew', rateEtb: 7.00, unitType: 'PER_METER', distributionBasis: 'TEAM', appraisalFactor: 0.5 },
+    { activityType: 'SHOTCRETE', soilCondition: null, productionTier: '<100', roleName: 'Shotcrete Crew', rateEtb: 20.00, unitType: 'PER_M2', distributionBasis: 'TEAM', appraisalFactor: 0.5 },
+    { activityType: 'SHOTCRETE', soilCondition: null, productionTier: '100-150', roleName: 'Shotcrete Crew', rateEtb: 40.00, unitType: 'PER_M2', distributionBasis: 'TEAM', appraisalFactor: 0.5 },
+    { activityType: 'SHOTCRETE', soilCondition: null, productionTier: '>150', roleName: 'Shotcrete Crew', rateEtb: 60.00, unitType: 'PER_M2', distributionBasis: 'TEAM', appraisalFactor: 0.5 },
   ];
 
   for (const rate of ratesData) {
-    await prisma.incentiveRate.create({ data: rate });
+    await prisma.incentiveRate.upsert({
+      where: {
+        activityType_soilCondition_productionTier_roleName: {
+          activityType: rate.activityType,
+          soilCondition: rate.soilCondition,
+          productionTier: rate.productionTier,
+          roleName: rate.roleName,
+        },
+      },
+      update: {},
+      create: rate,
+    });
   }
-  console.log('Incentive rate tables seeded.');
+  console.log('[SEED] Incentive rate tables seeded.');
 
   // 6. APPROVAL ROUTING THRESHOLDS (Configurable Engine)
   const approvalConfigs = [
@@ -176,19 +188,6 @@ async function main() {
     { category: 'SPARE_PARTS', minAmount: 2000000.01, maxAmount: Number.MAX_SAFE_INTEGER, isSequential: true, requiredRoleLevel: 9, departmentWing: 'CENTRAL' },
   ];
 
-  await prisma.approvalRoutingConfig.deleteMany({
-    where: {
-      OR: [
-        { category: 'MATERIAL', minAmount: 0, maxAmount: 25000 },
-        { category: 'MATERIAL', minAmount: 25001, maxAmount: 100000 },
-        { category: 'MATERIAL', minAmount: 100001, maxAmount: 999999999 },
-        { category: 'SPARE_PARTS', minAmount: 0, maxAmount: 30000 },
-        { category: 'SPARE_PARTS', minAmount: 30001, maxAmount: 150000 },
-        { category: 'SPARE_PARTS', minAmount: 150001, maxAmount: 999999999 },
-      ],
-    },
-  });
-
   for (const ac of approvalConfigs) {
     const existing = await prisma.approvalRoutingConfig.findFirst({
       where: { category: ac.category, minAmount: ac.minAmount, maxAmount: ac.maxAmount },
@@ -199,7 +198,7 @@ async function main() {
       await prisma.approvalRoutingConfig.create({ data: ac });
     }
   }
-  console.log('Approval routing configs seeded.');
+  console.log('[SEED] Approval routing configs seeded.');
 
   // 7. SAMPLE PILOT PROJECT (Kazanchis Deep Foundation)
   const sampleProject = await prisma.project.upsert({
@@ -222,18 +221,18 @@ async function main() {
   // Assign Team to Project
   await prisma.projectAssignment.upsert({
     where: { userId_projectId: { userId: userMap['pm_kazanchis'], projectId: sampleProject.id } },
-    update: {},
-    create: { userId: userMap['pm_kazanchis'], projectId: sampleProject.id, assignmentRole: 'PROJECT_MANAGER' },
+    update: { isActive: true },
+    create: { userId: userMap['pm_kazanchis'], projectId: sampleProject.id, assignmentRole: 'PROJECT_MANAGER', isActive: true },
   });
   await prisma.projectAssignment.upsert({
     where: { userId_projectId: { userId: userMap['site_eng1'], projectId: sampleProject.id } },
-    update: {},
-    create: { userId: userMap['site_eng1'], projectId: sampleProject.id, assignmentRole: 'SITE_ENGINEER' },
+    update: { isActive: true },
+    create: { userId: userMap['site_eng1'], projectId: sampleProject.id, assignmentRole: 'SITE_ENGINEER', isActive: true },
   });
   await prisma.projectAssignment.upsert({
     where: { userId_projectId: { userId: userMap['foreman1'], projectId: sampleProject.id } },
-    update: {},
-    create: { userId: userMap['foreman1'], projectId: sampleProject.id, assignmentRole: 'FOREMAN' },
+    update: { isActive: true },
+    create: { userId: userMap['foreman1'], projectId: sampleProject.id, assignmentRole: 'FOREMAN', isActive: true },
   });
 
   // 8. SEED BASELINE BUDGET (7 Mandatory Categories)
@@ -254,13 +253,13 @@ async function main() {
       create: { projectId: sampleProject.id, category: b.category, approvedAmount: b.approvedAmount },
     });
   }
-  console.log('Sample project & 7-category budget seeded.');
-  console.log('YOS Initial Seed Complete!');
+  console.log('[SEED] Sample project & 7-category budget seeded.');
+  console.log('[SEED] YOS Initial Seed Complete!');
 }
 
 main()
   .catch((e) => {
-    console.error(e);
+    console.error('[SEED] Error:', e.message || e);
     process.exit(1);
   })
   .finally(async () => {

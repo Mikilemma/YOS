@@ -33,23 +33,26 @@ export async function initializeDatabase() {
     const { PrismaClient } = await import('@prisma/client');
     const prisma = new PrismaClient({ datasourceUrl: getDatabaseUrl() });
     
-    const adminExists = await prisma.user.findUnique({
-      where: { username: 'admin' }
-    });
-
-    if (!adminExists) {
-      console.log('[STARTUP] Seeding demo data...');
-      execSync('npx prisma db seed', { 
-        stdio: 'inherit',
-        cwd: process.cwd(),
-        env: { ...process.env, DATABASE_URL: getDatabaseUrl() }
+    try {
+      const adminExists = await prisma.user.findUnique({
+        where: { username: 'admin' }
       });
-      console.log('[STARTUP] Demo data seeded successfully');
-    } else {
-      console.log('[STARTUP] Admin user already exists, skipping seed');
+
+      if (!adminExists) {
+        console.log('[STARTUP] Seeding demo data...');
+        execSync('npx prisma db seed', { 
+          stdio: 'inherit',
+          cwd: process.cwd(),
+          env: { ...process.env, DATABASE_URL: getDatabaseUrl() }
+        });
+        console.log('[STARTUP] Demo data seeded successfully');
+      } else {
+        console.log('[STARTUP] Admin user already exists, skipping seed');
+      }
+    } finally {
+      await prisma.$disconnect();
     }
 
-    await prisma.$disconnect();
     console.log('[STARTUP] Database initialization complete');
   } catch (error) {
     console.error('[STARTUP] Database initialization failed:', error);
