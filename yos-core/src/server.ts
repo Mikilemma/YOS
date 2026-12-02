@@ -1778,8 +1778,10 @@ app.post('/api/delegations', optionalAuth, requirePermission('module.users.confi
 function resolvePortalDir(): string | null {
   const candidates = [
     process.env.YOS_WEB_DIR,
-    path.resolve(__dirname, '../../..', 'yos-web', 'out'),
-    path.resolve(__dirname, '../..', 'yos-web', 'out'),
+    path.resolve(__dirname, '../../public'),
+    path.resolve(__dirname, '../public'),
+    path.resolve(__dirname, 'public'),
+    path.resolve(process.cwd(), 'public'),
   ].filter((dir): dir is string => Boolean(dir));
 
   return candidates.find((dir) => existsSync(path.join(dir, 'index.html'))) || null;
