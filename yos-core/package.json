@@ -3,6 +3,9 @@
   "version": "1.0.0",
   "description": "YAFRA Operating System (YOS) Enterprise Core API",
   "main": "dist/src/server.js",
+  "prisma": {
+    "seed": "ts-node prisma/seed.ts"
+  },
   "scripts": {
     "build": "tsc",
     "start": "node dist/src/server.js",
