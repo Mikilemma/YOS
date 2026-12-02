@@ -2,12 +2,13 @@
 FROM node:20-alpine AS builder
 WORKDIR /app
 
-COPY package*.json ./
-COPY prisma ./prisma/
+COPY yos-core/package*.json ./
+COPY yos-core/prisma ./prisma/
 RUN npm ci
 
-COPY . .
-RUN npx prisma generate --schema prisma/schema.mysql.prisma
+COPY yos-core/src ./src
+COPY yos-core/tsconfig.json ./
+RUN npx prisma generate
 RUN npm run build || true
 
 # Production stage
