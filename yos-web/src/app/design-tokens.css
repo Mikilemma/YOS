@@ -1,0 +1,92 @@
+:root,
+[data-theme="light"] {
+  color-scheme: light;
+  --yafra-charcoal: #1c2831;
+  --yafra-lime: #a2c617;
+  --yafra-green: #357d3d;
+  --yafra-blue: #283585;
+  --yafra-grey: #dadada;
+  --yafra-mid-grey: #878787;
+  --yafra-lime-tint: #c2d66b;
+  --yafra-off-white: #f6f6f6;
+  --brand: #1c2831;
+  --brand-hover: #357d3d;
+  --on-brand: #ffffff;
+  /* Secondary text and chipped surfaces sitting ON a brand-filled banner.
+     These exist because text-text-2 (#525252) on --brand (#1c2831) is ~1.9:1,
+     and bg-brand text-brand is literally the same colour. */
+  --on-brand-muted: rgba(255, 255, 255, 0.78);
+  --on-brand-tint: rgba(255, 255, 255, 0.16);
+  --bg: #ffffff;
+  --surface-1: #f7f7f7;
+  --surface-2: #eeeeee;
+  --surface-3: #e4e4e4;
+  --border-subtle: #e4e4e4;
+  --border-strong: #c4c4c4;
+  --border-control: #767676;
+  --text-1: #111111;
+  --text-2: #525252;
+  --text-3: #666666;
+  --selected: #ebebeb;
+  --danger: #b42318;
+  --warning: #824300;
+  --scrim: rgba(0, 0, 0, 0.55);
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 16px;
+  --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.08);
+  --shadow-2: 0 8px 24px -4px rgba(0, 0, 0, 0.18);
+  --ease: cubic-bezier(0.16, 1, 0.3, 1);
+  --dur-1: 150ms;
+  --dur-2: 220ms;
+  --dur-3: 400ms;
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+  --brand: #a2c617;
+  --brand-hover: #c2d66b;
+  --on-brand: #111111;
+  --on-brand-muted: rgba(17, 17, 17, 0.78);
+  --on-brand-tint: rgba(17, 17, 17, 0.18);
+  --bg: #0a0a0a;
+  --surface-1: #141414;
+  --surface-2: #1e1e1e;
+  --surface-3: #282828;
+  --border-subtle: #262626;
+  --border-strong: #3d3d3d;
+  --border-control: #737373;
+  --text-1: #f5f5f5;
+  --text-2: #b3b3b3;
+  --text-3: #949494;
+  --selected: #262626;
+  --danger: #f87171;
+  --warning: #fbbf24;
+}
+
+html,
+body {
+  background: var(--bg);
+  color: var(--text-1);
+}
+
+:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+
+::selection {
+  background: var(--brand);
+  color: var(--on-brand);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

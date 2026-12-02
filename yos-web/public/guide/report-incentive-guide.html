@@ -1,0 +1,570 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>YOS — Work Done Report &amp; Incentive · User Guide</title>
+<style>
+  :root {
+    --navy: #1c2831;
+    --navy-light: #2a3a46;
+    --lime: #a2c617;
+    --canvas: #f8fafc;
+    --ink: #0f172a;
+    --muted: #64748b;
+    --line: #e2e8f0;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; background: #0b1116; }
+  body {
+    font-family: 'Segoe UI', Inter, system-ui, sans-serif;
+    color: var(--ink);
+    overflow: hidden;
+  }
+  .stage {
+    position: relative;
+    width: 1280px;
+    height: 720px;
+    margin: 0 auto;
+    background: var(--canvas);
+    overflow: hidden;
+  }
+  .topbar {
+    height: 58px;
+    background: var(--navy);
+    color: #fff;
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    padding: 0 26px;
+  }
+  .mark {
+    width: 30px; height: 30px; border-radius: 8px;
+    background: var(--lime); color: var(--navy);
+    font-weight: 900; display: grid; place-items: center; font-size: 17px;
+  }
+  .brand { font-weight: 800; letter-spacing: .08em; font-size: 13px; }
+  .brand small { display: block; color: #94a3b8; font-size: 9px; letter-spacing: .22em; font-weight: 700; }
+  .topbar .spacer { flex: 1; }
+  .crumb { font-size: 11px; color: #cbd5e1; }
+  .stepcount { font-size: 11px; font-weight: 800; color: var(--navy); background: var(--lime); padding: 4px 9px; border-radius: 999px; }
+
+  .scene {
+    position: absolute;
+    top: 58px; left: 0; right: 0;
+    bottom: 92px;
+    padding: 34px 46px;
+    display: grid;
+    grid-template-columns: 1fr 560px;
+    gap: 34px;
+    align-items: center;
+    opacity: 0;
+    transform: translateY(14px);
+    transition: opacity .5s ease, transform .5s ease;
+    pointer-events: none;
+  }
+  .scene.active { opacity: 1; transform: none; }
+  .scene.full { grid-template-columns: 1fr; text-align: center; place-items: center; }
+
+  .kicker {
+    font-size: 11px; font-weight: 800; letter-spacing: .18em;
+    text-transform: uppercase; color: #6d8a00;
+  }
+  h1 { font-size: 40px; line-height: 1.08; margin: 8px 0 12px; letter-spacing: -.02em; }
+  h2 { font-size: 30px; line-height: 1.12; margin: 6px 0 12px; letter-spacing: -.01em; }
+  .lede { font-size: 14px; line-height: 1.55; color: #475569; max-width: 560px; }
+  ul.points { list-style: none; padding: 0; margin: 16px 0 0; max-width: 580px; }
+  ul.points li {
+    position: relative; padding-left: 22px; margin-bottom: 9px;
+    font-size: 13.5px; line-height: 1.45; color: #334155;
+  }
+  ul.points li::before {
+    content: ''; position: absolute; left: 4px; top: 7px;
+    width: 7px; height: 7px; border-radius: 2px; background: var(--lime);
+  }
+  ul.points li b { color: var(--navy); }
+  .roles { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 22px; }
+  .role {
+    border: 1px solid var(--line); background: #fff; border-radius: 10px;
+    padding: 10px 14px; font-size: 12px; font-weight: 700; color: var(--navy);
+    box-shadow: 0 1px 2px rgba(15,23,42,.05);
+  }
+  .role span { display: block; font-weight: 600; font-size: 10.5px; color: var(--muted); margin-top: 2px; }
+
+  /* mock browser / card */
+  .panel {
+    background: #fff; border: 1px solid var(--line); border-radius: 14px;
+    box-shadow: 0 18px 40px rgba(15,23,42,.10);
+    overflow: hidden;
+  }
+  .panel-head {
+    background: var(--navy); color: #fff; padding: 11px 14px;
+    display: flex; align-items: center; gap: 8px; font-size: 11px; font-weight: 700;
+  }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: #64748b; }
+  .panel-body { padding: 14px; display: grid; gap: 10px; }
+  .row { display: flex; align-items: center; gap: 8px; }
+  .field {
+    flex: 1; border: 1px solid var(--line); border-radius: 8px; padding: 7px 9px;
+    font-size: 11px; color: #475569; background: #fff;
+  }
+  .field b { display: block; font-size: 9px; letter-spacing: .08em; text-transform: uppercase; color: #94a3b8; margin-bottom: 2px; }
+  .pill {
+    display: inline-flex; align-items: center; gap: 5px; border-radius: 999px;
+    padding: 3px 9px; font-size: 9.5px; font-weight: 800; letter-spacing: .04em;
+  }
+  .pill.lime { background: #eaf5c4; color: #4d6500; }
+  .pill.indigo { background: #e0e7ff; color: #3730a3; }
+  .pill.amber { background: #fef3c7; color: #92400e; }
+  .pill.green { background: #dcfce7; color: #166534; }
+  .pill.grey { background: #f1f5f9; color: #475569; }
+  .tagrow {
+    border: 1px solid #e0e7ff; background: #f5f7ff; border-radius: 8px; padding: 8px;
+    font-size: 10.5px; color: #3730a3; font-weight: 700;
+  }
+  .chips { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px; }
+  .chip { background: #e0e7ff; color: #312e81; border-radius: 999px; padding: 3px 8px; font-size: 9.5px; font-weight: 700; }
+  .approvals { display: grid; gap: 6px; margin-top: 4px; }
+  .approval { display: flex; align-items: center; gap: 8px; font-size: 10.5px; color: #334155; }
+  .tick {
+    width: 16px; height: 16px; border-radius: 50%; display: grid; place-items: center;
+    background: #dcfce7; color: #166534; font-size: 10px; font-weight: 900;
+  }
+  .tick.now { background: #fef3c7; color: #92400e; }
+  .tick.wait { background: #f1f5f9; color: #94a3b8; }
+  .amount { font-size: 20px; font-weight: 900; color: var(--navy); letter-spacing: -.01em; }
+  .caption-row { display: flex; justify-content: space-between; align-items: baseline; }
+  .tiny { font-size: 10px; color: var(--muted); }
+  .flow { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; width: 100%; }
+  .flow-card {
+    background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 14px;
+    box-shadow: 0 6px 18px rgba(15,23,42,.06);
+  }
+  .flow-card h4 { margin: 0 0 6px; font-size: 12.5px; color: var(--navy); }
+  .flow-card p { margin: 0; font-size: 11px; line-height: 1.45; color: #475569; }
+  .flow-num {
+    width: 22px; height: 22px; border-radius: 7px; background: var(--navy); color: var(--lime);
+    font-size: 11px; font-weight: 900; display: grid; place-items: center; margin-bottom: 8px;
+  }
+  .arrow { text-align: center; color: #94a3b8; font-size: 14px; margin: 8px 0; }
+
+  .bottombar {
+    position: absolute; left: 0; right: 0; bottom: 0; height: 92px;
+    background: var(--navy); color: #e2e8f0; padding: 14px 26px 18px;
+  }
+  .caption { font-size: 13.5px; line-height: 1.4; color: #e2e8f0; min-height: 38px; }
+  .caption b { color: var(--lime); }
+  .progress { position: relative; height: 4px; background: rgba(255,255,255,.14); border-radius: 999px; margin-top: 12px; }
+  .progress .fill { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: var(--lime); border-radius: 999px; }
+  .mark-tick { position: absolute; top: -3px; width: 1px; height: 10px; background: rgba(255,255,255,.25); }
+  .hint { position: absolute; right: 22px; bottom: 66px; font-size: 10px; color: #94a3b8; transition: opacity .6s; }
+  .sig { margin-top: 18px; font-size: 12px; color: #64748b; }
+</style>
+</head>
+<body>
+<div class="stage" id="stage">
+  <div class="topbar">
+    <div class="mark">Y</div>
+    <div class="brand">YAFRA <small>OPERATIONS</small></div>
+    <div class="spacer"></div>
+    <div class="crumb" id="crumb">User guide</div>
+    <div class="stepcount" id="stepcount">1 / 9</div>
+  </div>
+
+  <!-- 1 -->
+  <section class="scene full active" data-dur="9" data-crumb="User guide">
+    <div style="max-width: 880px">
+      <div class="kicker" style="color:#6d8a00">YOS user guide · 2 minutes</div>
+      <h1>Work Done Report <span style="color:#7c9a00">→</span> Employee Incentive</h1>
+      <p class="lede" style="margin: 0 auto; max-width: 700px">
+        One report creates the production record <i>and</i> starts the incentive approval. This walkthrough shows
+        exactly what each role clicks, in order.
+      </p>
+      <div class="roles" style="justify-content:center">
+        <div class="role">Site Engineer<span>writes the report &amp; tags people</span></div>
+        <div class="role">Project Manager<span>appraisal &amp; first approval</span></div>
+        <div class="role">Technical Director<span>final approval</span></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 2 -->
+  <section class="scene" data-dur="15" data-crumb="The flow at a glance">
+    <div>
+      <div class="kicker">How the two modules connect</div>
+      <h2>One submission, two linked records</h2>
+      <p class="lede">
+        The daily report is the source of truth for work done. The employees tagged on its production logs become
+        incentive statements — the same quantities, the same activity, the same day.
+      </p>
+      <ul class="points">
+        <li><b>Nothing is re-typed.</b> Quantities and activity names are copied from the report.</li>
+        <li><b>The report route is independent</b> from the incentive route.</li>
+        <li><b>Incentive approval always starts</b> after the report is approved.</li>
+      </ul>
+    </div>
+    <div class="panel">
+      <div class="panel-head"><span class="dot"></span><span class="dot"></span>Report → Incentive hand-off</div>
+      <div class="panel-body">
+        <div class="flow-card">
+          <div class="flow-num">1</div>
+          <h4>Site Engineer submits</h4>
+          <p>Production log <b>Piling Dia 600mm · 10 m</b> with Tewodros Girma tagged.</p>
+        </div>
+        <div class="arrow">▼</div>
+        <div class="flow-card">
+          <div class="flow-num">2</div>
+          <h4>Report approved</h4>
+          <p>Instant when the route has no approver role (site-engineer-only route), otherwise after its steps.</p>
+        </div>
+        <div class="arrow">▼</div>
+        <div class="flow-card">
+          <div class="flow-num">3</div>
+          <h4>Statement created &amp; routed</h4>
+          <p>ETB 50 → Project Manager (appraisal) → Technical Director → approved → paid.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 3 -->
+  <section class="scene" data-dur="14" data-crumb="Step 1 · Open the diary">
+    <div>
+      <div class="kicker">Step 1 · Site Engineer</div>
+      <h2>Open the Daily Site Diary</h2>
+      <p class="lede">
+        There is one entry: <b>Projects &amp; Operations → Daily Site Diary</b>. Old Civil Operations links open
+        this same form, so every report is captured here — never in a second, simplified screen.
+      </p>
+      <ul class="points">
+        <li>Pick the <b>project</b> first: it sets the price book, the route and your scope.</li>
+        <li>Set <b>report date</b>, weather and working hours.</li>
+        <li>Work offline and the report queues on the device until you sync.</li>
+      </ul>
+    </div>
+    <div class="panel">
+      <div class="panel-head"><span class="dot"></span><span class="dot"></span>Daily Site Diary · Site Production Report</div>
+      <div class="panel-body">
+        <div class="row">
+          <div class="field"><b>Submit Report</b>active</div>
+          <div class="field"><b>Pending Approval</b>0 waiting</div>
+          <div class="field"><b>Recent Reports</b>history</div>
+        </div>
+        <div class="field"><b>Project</b>YAF-2026-008 — Air lines</div>
+        <div class="row">
+          <div class="field"><b>Report date</b>29 Nov 2026</div>
+          <div class="field"><b>Weather</b>Clear</div>
+          <div class="field"><b>Working hours</b>8</div>
+        </div>
+        <div class="tiny">Report Header · saved against your project assignment</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 4 -->
+  <section class="scene" data-dur="18" data-crumb="Step 2 · Tag employees">
+    <div>
+      <div class="kicker">Step 2 · Site Engineer</div>
+      <h2>Log the work and tag the crew</h2>
+      <p class="lede">
+        Each production row has its own <b>Incentive tagging</b> panel. Search a name or role, tick the people who did
+        that work, and the incentive engine prices it from the configured rate table.
+      </p>
+      <ul class="points">
+        <li>Different activities can credit different people.</li>
+        <li>People with the <b>same role split equally</b>; other roles use their own rate.</li>
+        <li>Tagging is optional — but untagged work creates no statement.</li>
+      </ul>
+    </div>
+    <div class="panel">
+      <div class="panel-head"><span class="dot"></span><span class="dot"></span>Production Logs</div>
+      <div class="panel-body">
+        <div class="row">
+          <div class="field"><b>Activity</b>Piling Dia 600mm</div>
+          <div class="field"><b>Soil</b>SOIL_WEATHERED_ROCK</div>
+          <div class="field"><b>Qty / unit</b>10 ml</div>
+        </div>
+        <div class="tagrow">
+          Incentive tagging · 1
+          <div class="chips"><span class="chip">Tewodros Girma ×</span></div>
+          <div class="tiny" style="margin-top:6px">Search employee or role…</div>
+        </div>
+        <div class="row">
+          <div class="field"><b>Activity</b>Ground Anchoring</div>
+          <div class="field"><b>Qty / unit</b>24 ml</div>
+        </div>
+        <div class="tagrow" style="background:#fff;border-color:#e2e8f0;color:#94a3b8">
+          Incentive tagging · 0 <span style="font-weight:600">— no one tagged on this log</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 5 -->
+  <section class="scene" data-dur="16" data-crumb="Step 3 · Submit">
+    <div>
+      <div class="kicker">Step 3 · Site Engineer</div>
+      <h2>Submit once — both flows start</h2>
+      <p class="lede">
+        On submit, YOS saves the report, resolves the report route and, when the route has no approver, approves it
+        immediately. Incentive statements are then created and the first approver is notified.
+      </p>
+      <ul class="points">
+        <li>Report status shows <b>APPROVED</b> at once on a site-engineer-only route.</li>
+        <li>One statement per employee per month, marked <b>From report</b>.</li>
+        <li>The approver gets a bell notification; no separate hand-over step.</li>
+      </ul>
+    </div>
+    <div class="panel">
+      <div class="panel-head"><span class="dot"></span><span class="dot"></span>After submission</div>
+      <div class="panel-body">
+        <div class="row" style="justify-content:space-between">
+          <span style="font-size:12px;font-weight:800;color:#0f172a">YAF-2026-008 · 29 Nov 2026</span>
+          <span class="pill green">REPORT APPROVED</span>
+        </div>
+        <div class="row">
+          <span class="pill grey">Piling Dia 600mm · 10 ml</span>
+          <span class="pill grey">Workforce 6</span>
+        </div>
+        <div class="tagrow" style="background:#eefbf3;border-color:#bbf7d0;color:#166534">
+          Incentive statement created · ETB 50
+          <div class="tiny" style="margin-top:4px;color:#15803d">Tewodros Girma · Foreman · From report</div>
+        </div>
+        <div class="field"><b>Notification</b>Incentive approval needed — Project Manager</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 6 -->
+  <section class="scene" data-dur="16" data-crumb="Step 4 · Project Manager">
+    <div>
+      <div class="kicker">Step 4 · Project Manager</div>
+      <h2>Appraise, then approve</h2>
+      <p class="lede">
+        Open <b>Incentive Calculator</b> and filter <b>Awaiting my approval</b>. As the first approver you record the
+        performance appraisal — the direct amount is fixed by the report quantities, the appraisal adds the rest.
+      </p>
+      <ul class="points">
+        <li>Appraisal <b>0–100%</b>; the total payable updates immediately.</li>
+        <li><b>Approve</b> forwards to the next role; <b>Reject</b> needs a reason and ends the flow.</li>
+        <li>Only the current step's role sees the action buttons.</li>
+      </ul>
+    </div>
+    <div class="panel">
+      <div class="panel-head"><span class="dot"></span><span class="dot"></span>Incentive statements · Project Manager</div>
+      <div class="panel-body">
+        <div class="row" style="justify-content:space-between">
+          <span style="font-size:12px;font-weight:800">Tewodros Girma</span>
+          <span class="pill amber">UNDER REVIEW</span>
+        </div>
+        <div class="row" style="justify-content:space-between">
+          <span class="tiny">Direct · 10 m × ETB 5</span>
+          <span style="font-size:12px;font-weight:800">ETB 50</span>
+        </div>
+        <div class="row" style="justify-content:space-between;align-items:flex-end">
+          <div>
+            <div class="tiny">Supervisor appraisal (%)</div>
+            <div class="field" style="width:110px;font-weight:800;color:#0f172a">80</div>
+          </div>
+          <div style="text-align:right">
+            <div class="tiny">Total payable</div>
+            <div class="amount">ETB 90</div>
+          </div>
+        </div>
+        <div class="approvals">
+          <div class="approval"><span class="tick now">1</span>PROJECT_MANAGER · current approver</div>
+          <div class="approval"><span class="tick wait">2</span>TECHNICAL_DIRECTOR</div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 7 -->
+  <section class="scene" data-dur="14" data-crumb="Step 5 · Final approval">
+    <div>
+      <div class="kicker">Step 5 · Technical Director &amp; payroll</div>
+      <h2>Final approval closes the route</h2>
+      <p class="lede">
+        The Technical Director approves at the last step — the statement becomes <b>APPROVED</b> and leaves the
+        approval queue. Payroll then records the payment reference and the statement closes as <b>PAID</b>.
+      </p>
+      <ul class="points">
+        <li>Approval history keeps every step, approver and note.</li>
+        <li>Completed statements show no action buttons.</li>
+        <li>Payment reference and paid date are kept for audit.</li>
+      </ul>
+    </div>
+    <div class="panel">
+      <div class="panel-head"><span class="dot"></span><span class="dot"></span>Approval progress</div>
+      <div class="panel-body">
+        <div class="approvals">
+          <div class="approval"><span class="tick">✓</span>PROJECT_MANAGER · approved 80% · ETB 90</div>
+          <div class="approval"><span class="tick">✓</span>TECHNICAL_DIRECTOR · approved</div>
+        </div>
+        <div class="row" style="justify-content:space-between">
+          <span class="pill green">APPROVED</span>
+          <span class="amount" style="font-size:17px">ETB 90</span>
+        </div>
+        <div class="row">
+          <div class="field"><b>Payment reference</b>PAY-2026-11-041</div>
+          <span class="pill green">PAID</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 8 -->
+  <section class="scene" data-dur="17" data-crumb="Rules to remember">
+    <div>
+      <div class="kicker">Good to know</div>
+      <h2>Rules that keep the figures right</h2>
+      <ul class="points">
+        <li><b>Forgot to tag?</b> Open the approved report → Incentive entries → add an amendment. It starts a new
+          approval workflow and is marked AMENDMENT.</li>
+        <li><b>Same employee, same month:</b> an open statement is extended; a completed one gets an amendment instead
+          of a duplicate payout.</li>
+        <li><b>No tag, no statement.</b> The report is still valid work-done evidence.</li>
+        <li><b>Scope:</b> site users only see their own project; company roles see everything.</li>
+      </ul>
+    </div>
+    <div class="panel">
+      <div class="panel-head"><span class="dot"></span><span class="dot"></span>Incentive entries · approved report</div>
+      <div class="panel-body">
+        <div class="row" style="justify-content:space-between">
+          <span style="font-size:12px;font-weight:800">Piling Dia 600mm · 10 ml</span>
+          <span class="pill indigo">Add an amendment</span>
+        </div>
+        <div class="row" style="justify-content:space-between">
+          <span class="tiny">Tewodros Girma · Foreman · 100%</span>
+          <span style="font-size:12px;font-weight:800">ETB 50</span>
+        </div>
+        <div class="row" style="justify-content:space-between">
+          <span class="tiny">Tagged total</span>
+          <span class="pill grey">ETB 50</span>
+        </div>
+        <div class="tagrow">
+          Amendment saves a new statement and a fresh approval workflow
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 9 -->
+  <section class="scene full" data-dur="10" data-crumb="Where to click">
+    <div style="max-width: 900px">
+      <div class="kicker">That's the whole loop</div>
+      <h2 style="font-size:34px">Report → Statement → Appraisal → Approval → Paid</h2>
+      <div class="flow" style="margin-top:26px">
+        <div class="flow-card">
+          <h4>Site Engineer</h4>
+          <p>Daily Site Diary</p>
+        </div>
+        <div class="flow-card">
+          <h4>Project Manager</h4>
+          <p>Incentive Calculator → Awaiting my approval</p>
+        </div>
+        <div class="flow-card">
+          <h4>Technical Director</h4>
+          <p>Incentive Calculator → final step</p>
+        </div>
+      </div>
+      <p class="sig">YOS · YAFRA Operating System · Work Done Report &amp; Incentive</p>
+    </div>
+  </section>
+
+  <div class="bottombar">
+    <div class="caption" id="caption"></div>
+    <div class="progress"><div class="fill" id="fill"></div><div id="ticks" style="position:absolute;inset:0"></div></div>
+  </div>
+  <div class="hint" id="hint">Space pauses · R restarts</div>
+</div>
+
+<script>
+(function () {
+  const scenes = Array.from(document.querySelectorAll('.scene'));
+  const captions = [
+    'A two-minute walkthrough of the two modules that work together: the daily work-done report and the employee incentive.',
+    'The report carries the work actually done. Tagged employees turn their share of that work into incentive statements automatically.',
+    'Start in Projects & Operations → Daily Site Diary — the single entry for every report, with one data path.',
+    'Every production row can credit specific employees, with quantity and unit taken from the report itself.',
+    'Submitting the report approves it on a site-engineer-only route and immediately creates the incentive statements.',
+    'The Project Manager records the appraisal percentage and approves; the statement moves to the next role.',
+    'The Technical Director closes the approval route, then payroll records the reference and the statement is paid.',
+    'Amendments, monthly merging and the no-tag rule keep the register accurate without duplicating money.',
+    'Report → Statement → Appraisal → Approval → Paid. That is the complete loop.'
+  ];
+  const crumb = document.getElementById('crumb');
+  const stepcount = document.getElementById('stepcount');
+  const caption = document.getElementById('caption');
+  const fill = document.getElementById('fill');
+  const ticks = document.getElementById('ticks');
+  const hint = document.getElementById('hint');
+
+  let index = 0;
+  let startedAt = performance.now();
+  let paused = false;
+  let pausedAt = 0;
+  let elapsedOffset = 0;
+  let durations = scenes.map((s) => Number(s.dataset.dur) * 1000);
+  const total = durations.reduce((a, b) => a + b, 0);
+
+  let acc = 0;
+  durations.forEach((d) => {
+    acc += d;
+    const t = document.createElement('div');
+    t.className = 'mark-tick';
+    t.style.left = (acc / total) * 100 + '%';
+    ticks.appendChild(t);
+  });
+
+  function show(i) {
+    scenes.forEach((s, n) => s.classList.toggle('active', n === i));
+    index = i;
+    caption.innerHTML = captions[i];
+    crumb.textContent = scenes[i].dataset.crumb || 'User guide';
+    stepcount.textContent = (i + 1) + ' / ' + scenes.length;
+  }
+
+  function tick(now) {
+    if (!paused) {
+      const elapsed = now - startedAt + elapsedOffset;
+      let sum = 0;
+      let active = 0;
+      for (let i = 0; i < durations.length; i++) {
+        if (elapsed >= sum + durations[i]) { sum += durations[i]; active = i + 1; }
+        else break;
+      }
+      if (active !== index) {
+        if (active >= scenes.length) {
+          fill.style.width = '100%';
+          hint.style.opacity = '0';
+          return;
+        }
+        show(active);
+      }
+      fill.style.width = Math.min(100, (elapsed / total) * 100) + '%';
+      if (elapsed > 6000) hint.style.opacity = '0';
+    }
+    requestAnimationFrame(tick);
+  }
+
+  setTimeout(() => { hint.style.opacity = '0'; }, 6000);
+
+  document.addEventListener('keydown', (e) => {
+    if (e.code === 'Space') {
+      e.preventDefault();
+      paused = !paused;
+      if (paused) pausedAt = performance.now();
+      else elapsedOffset += performance.now() - pausedAt;
+    }
+    if (e.key === 'r' || e.key === 'R') {
+      elapsedOffset = 0; startedAt = performance.now(); paused = false; show(0);
+    }
+  });
+
+  show(0);
+  caption.innerHTML = captions[0];
+  requestAnimationFrame(tick);
+})();
+</script>
+</body>
+</html>

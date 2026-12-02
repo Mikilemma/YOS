@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">YOS</string>
+    <string name="title_activity_main">YOS</string>
+    <string name="package_name">com.yafra.yos</string>
+    <string name="custom_url_scheme">com.yafra.yos</string>
+</resources>

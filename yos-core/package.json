@@ -1,0 +1,43 @@
+{
+  "name": "yos-core",
+  "version": "1.0.0",
+  "description": "YAFRA Operating System (YOS) Enterprise Core API",
+  "main": "dist/src/server.js",
+  "scripts": {
+    "build": "tsc",
+    "start": "node dist/src/server.js",
+    "dev": "ts-node src/server.ts",
+    "prisma:generate": "prisma generate",
+    "prisma:push": "prisma db push",
+    "prisma:seed": "ts-node prisma/seed.ts && ts-node prisma/seed_permissions.ts",
+    "test:modules": "ts-node tests/verify_yos.ts",
+    "test:report-workflow": "ts-node tests/verify_report_workflow.ts",
+    "test:incentive-workflow": "ts-node tests/verify_incentive_workflow.ts",
+    "test:role-workflows": "ts-node tests/verify_role_workflows.ts",
+    "test:report-incentive-calculation": "ts-node tests/verify_report_incentive_calculation.ts",
+    "test:turnover-reporting": "ts-node tests/verify_turnover_reporting.ts",
+    "test:mechanical-workflow": "ts-node tests/verify_mechanical_workflow.ts",
+    "test:workflows": "npm run test:report-workflow && npm run test:incentive-workflow && npm run test:role-workflows"
+  },
+  "dependencies": {
+    "@prisma/client": "^5.22.0",
+    "bcryptjs": "^2.4.3",
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.5",
+    "exceljs": "^4.4.0",
+    "express": "^4.21.1",
+    "jsonwebtoken": "^9.0.2",
+    "zod": "^3.23.8"
+  },
+  "devDependencies": {
+    "@types/bcryptjs": "^2.4.6",
+    "@types/cors": "^2.8.17",
+    "@types/exceljs": "^0.5.3",
+    "@types/express": "^4.17.21",
+    "@types/jsonwebtoken": "^9.0.7",
+    "@types/node": "^22.9.0",
+    "prisma": "^5.22.0",
+    "ts-node": "^10.9.2",
+    "typescript": "^5.6.3"
+  }
+}

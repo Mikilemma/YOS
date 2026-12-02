@@ -1,0 +1,26 @@
+# Render blueprint for the YOS demo.
+#
+# One web service serves both the Express API and the statically exported
+# portal, so the browser talks to /api on the same origin and there is a single
+# URL to share. The SQLite database and uploads live on the instance disk, so
+# they are recreated and re-seeded on every deploy (acceptable for a demo).
+# For real use, attach a persistent disk and set YOS_DATABASE_URL to a path on it.
+
+services:
+  - type: web
+    name: yos-demo
+    runtime: node
+    plan: free
+    region: frankfurt
+    buildCommand: bash scripts/render-build.sh
+    startCommand: cd yos-core && node dist/src/server.js
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_VERSION
+        value: 20.18.1
+      - key: NODE_ENV
+        value: production
+      - key: JWT_SECRET
+        generateValue: true
+      - key: YOS_WEB_DIR
+        value: /opt/render/project/src/yos-web/out

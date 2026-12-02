@@ -1,0 +1,858 @@
+datasource db {
+  provider = "mysql"
+  url      = env("DATABASE_URL")
+}
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+// ------------------------------------------------------------
+// 1. IDENTITY, RBAC & AUDIT LOGGING
+// ------------------------------------------------------------
+
+model Role {
+  id             String   @id @default(uuid())
+  roleName       String   @unique
+  hierarchyLevel Int      // 1 (Foreman) to 9 (MD), 10 (Finance), 11 (Admin)
+  wing           String   // CIVIL, MECH, CENTRAL
+  description    String?
+  users          User[]
+  rolePermissions RolePermission[]
+  financialLimits  FinancialLimit[]
+  approvalRouteSteps ApprovalRouteStep[]
+  createdAt      DateTime @default(now())
+}
+
+model Department {
+  id          String    @id @default(uuid())
+  code        String    @unique // CIVIL_OPS, MECH_OPS, DESIGN, ESTIMATION, FINANCE, HR
+  name        String
+  nameAm      String?   // Amharic display name
+  wing        String    // CIVIL, MECH, CENTRAL
+  users       User[]
+  requests    Request[]
+  approvalRoutes ApprovalRoute[]
+  createdAt   DateTime  @default(now())
+}
+
+model User {
+  id               String              @id @default(uuid())
+  username         String              @unique
+  email            String              @unique
+  employeeNo       String?             @unique // Amharic bilingual: employee number
+  passwordHash     String
+  fullName         String
+  fullNameAm       String?             // Amharic display name
+  profileImageUrl  String?
+  phone            String?
+  roleId           String
+  role             Role                @relation(fields: [roleId], references: [id])
+  departmentId     String
+  department       Department          @relation(fields: [departmentId], references: [id])
+  isActive         Boolean             @default(true)
+  assignments      ProjectAssignment[]
+  dailyReports     DailyReport[]       @relation("ReportAuthor")
+  requests         Request[]           @relation("RequestAuthor")
+  approvalActions  ApprovalHistory[]
+  incentives       EmployeeIncentive[]
+  evaluations      AppraisalEvaluation[] @relation("EvaluatedEmployee")
+  conductedEvals   AppraisalEvaluation[] @relation("Evaluator")
+  auditLogs        AuditLog[]
+  delegationsFrom  Delegation[]   @relation("DelegationFrom")
+  delegationsTo    Delegation[]   @relation("DelegationTo")
+  delegationsApproved Delegation[] @relation("DelegationApprovedBy")
+  approvalStepActions ApprovalStepAction[]
+  submittedIncentives EmployeeIncentive[] @relation("IncentiveSubmitter")
+  budgetRevisionsRequested BudgetRevision[] @relation("BudgetRevisionRequestedBy")
+  budgetRevisionsApproved BudgetRevision[] @relation("BudgetRevisionApprovedBy")
+  companyTargetsApproved CompanyTarget[]
+  jobCards JobCard[]
+  reportAttachmentsUploaded DailyReportAttachment[]
+  createdAt        DateTime            @default(now())
+  updatedAt        DateTime            @updatedAt
+}
+
+model ProjectAssignment {
+  id             String   @id @default(uuid())
+  userId         String
+  user           User     @relation(fields: [userId], references: [id])
+  projectId      String
+  project        Project  @relation(fields: [projectId], references: [id])
+  assignmentRole String   // PROJECT_MANAGER, SITE_ENGINEER, FOREMAN, RIG_OPERATOR
+  isActive       Boolean  @default(true)
+  assignedAt     DateTime @default(now())
+
+  @@unique([userId, projectId])
+}
+
+model AuditLog {
+  id         String   @id @default(uuid())
+  userId     String?
+  user       User?    @relation(fields: [userId], references: [id])
+  action     String   // CREATE, UPDATE, SUBMIT, APPROVE, REJECT, DELETE
+  entityType String   // DailyReport, Project, Budget, Request, Incentive
+  entityId   String
+  preState   String?  // JSON string of before state
+  postState  String?  // JSON string of after state
+  ipAddress  String?
+  timestamp  DateTime @default(now())
+}
+
+// ------------------------------------------------------------
+// 2. PROJECT MASTER REGISTRY & EXECUTION LOGS
+// ------------------------------------------------------------
+
+model Project {
+  id               String                 @id @default(uuid())
+  projectCode      String                 @unique // e.g. YAF-2026-004
+  projectName      String
+  clientName       String
+  locationAddress  String
+  latitude         Float?
+  longitude        Float?
+  contractAmount   Float                  // in ETB
+  startDate        DateTime
+  endDate          DateTime
+  status           String                 @default("ACTIVE") // DRAFT, ACTIVE, SUSPENDED, COMPLETED
+  assignments      ProjectAssignment[]
+  dailyReports     DailyReport[]
+  wbsActivities    WbsActivity[]
+  milestones       Milestone[]
+  budgets          ProjectBudget[]
+  actualExpenses   ActualExpense[]
+  equipmentTransfers EquipmentCostTransfer[]
+  requests         Request[]
+  rateOverrides    ProjectEquipmentRate[]
+  turnoverRates    ProjectTurnoverRate[]
+  boreholeLogs     BoreholeLog[]
+  anchorTests      AnchorTestRecord[]
+  inventoryIssues  StoreStockMovement[]
+  createdAt        DateTime               @default(now())
+  updatedAt        DateTime               @updatedAt
+}
+
+model DailyReport {
+  id                 String                @id @default(uuid())
+  projectId          String
+  project            Project               @relation(fields: [projectId], references: [id])
+  reportDate         DateTime
+  ethiopianDate      String?               // e.g., 14/03/2019 E.C.
+  weekday            String                // M, TU, WED, TH, FR, SAT, SUN
+  weekNumber         Int
+  weather            String                @default("Clear") // Bright Sun, Clear, Overcast, Rainy
+  workingHours       Float                 @default(8.0)
+  preparedById       String
+  preparedBy         User                  @relation("ReportAuthor", fields: [preparedById], references: [id])
+  approvalStatus     String                @default("DRAFT") // DRAFT, SUBMITTED, REVIEWED, APPROVED
+  lateSubmissionFlag Boolean               @default(false)
+  submittedAt        DateTime?
+  approvedAt         DateTime?
+  revisionNo         Int                   @default(1) // Report revision number (§10)
+  supersedesId       String?               // Original report this revision replaces
+  supersedes         DailyReport?          @relation("DailyReportRevision", fields: [supersedesId], references: [id])
+  revisions          DailyReport[]         @relation("DailyReportRevision")
+  manpowerLogs       DailyManpowerLog[]
+  equipmentLogs      DailyEquipmentLog[]
+  productionLogs     DailyProductionLog[]
+  materialLogs       DailyMaterialLog[]
+  constraints        DailySiteConstraint[]
+  hseLogs            DailyHseLog[]
+  attachments        DailyReportAttachment[]
+  createdAt          DateTime              @default(now())
+  updatedAt          DateTime              @updatedAt
+
+  @@unique([projectId, reportDate, revisionNo])
+}
+
+model DailyReportAttachment {
+  id             String      @id @default(uuid())
+  dailyReportId  String
+  dailyReport    DailyReport @relation(fields: [dailyReportId], references: [id], onDelete: Cascade)
+  uploadedById   String
+  uploadedBy     User        @relation(fields: [uploadedById], references: [id])
+  fileName       String
+  mimeType       String
+  storagePath    String      @unique
+  byteSize       Int
+  createdAt      DateTime    @default(now())
+
+  @@index([dailyReportId, createdAt])
+}
+
+model DailyManpowerLog {
+  id            String      @id @default(uuid())
+  dailyReportId String
+  dailyReport   DailyReport @relation(fields: [dailyReportId], references: [id], onDelete: Cascade)
+  tradeName     String      // Project Engineer, Supervisor, Rig Operator, Mechanic, Welder, Driver, etc.
+  headcount     Int         @default(1)
+  normalHours   Float       @default(8.0)
+  otHours       Float       @default(0.0)
+  totalManHours Float
+}
+
+model DailyEquipmentLog {
+  id             String          @id @default(uuid())
+  dailyReportId  String
+  dailyReport    DailyReport     @relation(fields: [dailyReportId], references: [id], onDelete: Cascade)
+  equipmentId    String
+  equipment      EquipmentMaster @relation(fields: [equipmentId], references: [id])
+  ownershipType  String          // OWNED, RENTED
+  workingHours   Float           @default(0.0)
+  idleHours      Float           @default(0.0)
+  downtimeHours  Float           @default(0.0)
+  downtimeReason String?
+}
+
+model DailyProductionLog {
+  id               String      @id @default(uuid())
+  dailyReportId    String
+  dailyReport      DailyReport @relation(fields: [dailyReportId], references: [id], onDelete: Cascade)
+  activityName     String      // Piling Dia 600mm, Ground Anchoring, Shotcrete, Grouting, Soil Nailing
+  soilCondition    String      // SOIL_WEATHERED_ROCK, HARD_ROCK, DTH_ROCK, FLIGHT_AUGER
+  quantityExecuted Float
+  unit             String      // ml, m2, m3, kg, No.
+  remarks          String?
+}
+
+model DailyMaterialLog {
+  id            String      @id @default(uuid())
+  dailyReportId String
+  dailyReport   DailyReport @relation(fields: [dailyReportId], references: [id], onDelete: Cascade)
+  materialName  String      // Reinforcement Steel, ReadyMix C-30, Diesel, Drill Bit BK47, etc.
+  receivedQty   Float       @default(0.0)
+  consumedQty   Float       @default(0.0)
+  balanceQty    Float       @default(0.0)
+  unit          String      // kg, m3, liters, pcs, pkt, btl
+}
+
+model DailySiteConstraint {
+  id               String      @id @default(uuid())
+  dailyReportId    String
+  dailyReport      DailyReport @relation(fields: [dailyReportId], references: [id], onDelete: Cascade)
+  issueDescription String
+  actionTaken      String?
+  status           String      @default("PENDING") // PENDING, RESOLVED, ESCALATED
+}
+
+model DailyHseLog {
+  id                  String      @id @default(uuid())
+  dailyReportId       String
+  dailyReport         DailyReport @relation(fields: [dailyReportId], references: [id], onDelete: Cascade)
+  safetyObservations  String?
+  incidentsAccidents  String?
+  qualityChecks       String?
+  nonConformities     String?
+}
+
+// ------------------------------------------------------------
+// 3. MECHANICAL FLEET & RATE CARDS (CONFIGURABLE)
+// ------------------------------------------------------------
+
+Cannot invoke method. Method invocation is supported only on core types in this language mode.
+At line:2 char:1
++ $s=[IO.File]::ReadAllText('yos-core/prisma/schema.prisma'); $s.Substr ...
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : InvalidOperation: (:) [], RuntimeException
+    + FullyQualifiedErrorId : MethodInvocationNotSupportedInConstrainedLanguage
+ 
+You cannot call a method on a null-valued expression.
+At line:2 char:61
++ ... a.prisma'); $s.Substring($s.IndexOf('model DiaryActivity'),$s.IndexOf ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : InvalidOperation: (:) [], RuntimeException
+    + FullyQualifiedErrorId : InvokeMethodOnNull
+
+model EquipmentMaster {
+  id                    String                 @id @default(uuid())
+  assetCode             String                 @unique // RIG-01, RIG-02, CRANE-01
+  modelName             String                 // XCMG XR200, MDL-135D, etc.
+  category              String                 // PILING_RIG, ANCHOR_RIG, COMPRESSOR, SHOTCRETE_PUMP, CRANE
+  ownershipType         String                 @default("OWNED") // OWNED, RENTED
+  defaultHourlyOpRate   Float                  // Operating Rate in ETB/hr (Civil Cost / Mech Income)
+  defaultHourlyIdleRate Float                  // Idle Rate in ETB/hr (Civil Cost)
+  operationalStatus     String                 @default("AVAILABLE") // OPERATING, IDLE, MAINTENANCE, AVAILABLE
+  logs                  DailyEquipmentLog[]
+  allocations           EquipmentAllocation[]
+  rateOverrides         ProjectEquipmentRate[]
+  jobCards              JobCard[]
+  createdAt             DateTime               @default(now())
+  updatedAt             DateTime               @updatedAt
+}
+
+model ProjectEquipmentRate {
+  id             String          @id @default(uuid())
+  projectId      String
+  project        Project         @relation(fields: [projectId], references: [id])
+  equipmentId    String
+  equipment      EquipmentMaster @relation(fields: [equipmentId], references: [id])
+  hourlyOpRate   Float
+  hourlyIdleRate Float
+
+  @@unique([projectId, equipmentId])
+}
+
+model ProjectTurnoverRate {
+  id        String   @id @default(uuid())
+  projectId String
+  project   Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  category  String
+  itemName  String
+  unit      String
+  rateEtb   Float
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([projectId, category, itemName, unit])
+  @@index([projectId, category])
+}
+
+model EquipmentAllocation {
+  id          String          @id @default(uuid())
+  equipmentId String
+  equipment   EquipmentMaster @relation(fields: [equipmentId], references: [id])
+  projectId   String
+  startDate   DateTime
+  endDate     DateTime?
+  status      String          @default("SCHEDULED") // SCHEDULED, ACTIVE, RELEASED
+}
+
+// ------------------------------------------------------------
+// 4. PLANNING, WBS & MILESTONES
+// ------------------------------------------------------------
+
+model WbsActivity {
+  id          String    @id @default(uuid())
+  projectId   String
+  project     Project   @relation(fields: [projectId], references: [id])
+  code        String    // WBS-01, WBS-02
+  name        String
+  category    String    // PILING, ANCHORING, SHOTCRETE, GROUTING, GENERAL
+  unit        String
+  plannedQty  Float
+  startDate   DateTime
+  endDate     DateTime
+  progressPct Float     @default(0.0)
+}
+
+model Milestone {
+  id         String   @id @default(uuid())
+  projectId  String
+  project    Project  @relation(fields: [projectId], references: [id])
+  name       String
+  targetDate DateTime
+  status     String   @default("PENDING") // PENDING, ACHIEVED, DELAYED
+}
+
+// ------------------------------------------------------------
+// 5. BUDGETING & COST CONTROL (7 BUCKETS)
+// ------------------------------------------------------------
+
+model ProjectBudget {
+  id             String   @id @default(uuid())
+  projectId      String
+  project        Project  @relation(fields: [projectId], references: [id])
+  category       String   // EQUIPMENT, MOBILIZATION, MANPOWER, MATERIALS, CONSUMABLES, SUBCONTRACT, OTHER
+  approvedAmount Float
+  revisedAmount  Float?
+  status         String   @default("APPROVED") // DRAFT, APPROVED, REVISED
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+  budgetLines    BudgetLine[]
+  budgetRevisions BudgetRevision[]
+
+  @@unique([projectId, category])
+}
+
+model ActualExpense {
+  id          String   @id @default(uuid())
+  projectId   String
+  project     Project  @relation(fields: [projectId], references: [id])
+  category    String   // Matches 7 budget categories
+  amount      Float
+  referenceNo String
+  description String
+  expenseDate DateTime
+  createdAt   DateTime @default(now())
+}
+
+model EquipmentCostTransfer {
+  id                  String   @id @default(uuid())
+  projectId           String
+  project             Project  @relation(fields: [projectId], references: [id])
+  equipmentId         String
+  weekNumber          Int
+  year                Int
+  operatingHours      Float
+  idleHours           Float
+  downtimeHours       Float
+  billableCostCivil   Float    // Operating + Idle hours cost
+  mechanicalIncome    Float    // Operating hours income
+  downtimeCostMech    Float    // Downtime cost (Mechanical absorbs)
+  createdAt           DateTime @default(now())
+}
+
+// ------------------------------------------------------------
+// 6. REQUESTS & APPROVALS (DYNAMIC CONFIGURABLE ENGINE)
+// ------------------------------------------------------------
+
+model Request {
+  id                 String            @id @default(uuid())
+  referenceNo        String            @unique // REQ-2026-0001
+  projectId          String?
+  project            Project?          @relation(fields: [projectId], references: [id])
+  departmentId       String
+  department         Department        @relation(fields: [departmentId], references: [id])
+  category           String            // MATERIAL, MANPOWER, EQUIPMENT, FUEL, SPARE_PARTS, PAYMENT, WORKSHOP
+  estimatedAmount    Float             @default(0.0)
+  justification      String
+  requestedById      String
+  requestedBy        User              @relation("RequestAuthor", fields: [requestedById], references: [id])
+  currentStatus      String            @default("SUBMITTED") // DRAFT, SUBMITTED, UNDER_REVIEW, APPROVED, REJECTED, CLOSED
+  currentTierLevel   Int               @default(1)
+  isUrgent           Boolean           @default(false)
+  requiredDate       DateTime?
+  items              RequestItem[]
+  approvalHistory    ApprovalHistory[]
+  approvalInstances  ApprovalInstance[]
+  createdAt          DateTime          @default(now())
+  updatedAt          DateTime          @updatedAt
+}
+
+model RequestItem {
+  id                String  @id @default(uuid())
+  requestId         String
+  request           Request @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  description       String
+  quantity          Float
+  unit              String
+  estimatedUnitCost Float?
+  totalCost         Float?
+}
+
+model ApprovalHistory {
+  id         String   @id @default(uuid())
+  requestId  String
+  request    Request  @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  actionById String
+  actionBy   User     @relation(fields: [actionById], references: [id])
+  actionType String   // SUBMIT, REVIEW, RECOMMEND, APPROVE, REJECT, RETURN
+  remarks    String?
+  timestamp  DateTime @default(now())
+}
+
+model ApprovalRoutingConfig {
+  id               String   @id @default(uuid())
+  category         String   // MATERIAL, EQUIPMENT, SPARE_PARTS, PAYMENT
+  minAmount        Float    @default(0.0)
+  maxAmount        Float    // Upper bound threshold
+  isSequential     Boolean  @default(true)
+  requiredRoleLevel Int     // Minimum hierarchy level required (e.g. 5=Civil Ops, 7=TD, 9=MD)
+  departmentWing   String?  // CIVIL, MECH, CENTRAL
+}
+
+// ------------------------------------------------------------
+// 7. INCENTIVE MANAGEMENT (CONFIGURABLE RATES & AUDIT)
+// ------------------------------------------------------------
+
+model IncentiveRate {
+  id                String   @id @default(uuid())
+  activityType      String   // PILING, ANCHORING, GROUTING, SOIL_NAILING, SHOTCRETE, DESIGN, FINANCE
+  soilCondition     String?  // SOIL_WEATHERED_ROCK, HARD_ROCK, DTH, FLIGHT_AUGER
+  productionTier    String?  // <100, 100-150, >150 for shotcrete
+  roleName          String   // Site Manager, Site Eng, Rig Operator, Mechanic, Welder, Assistant, etc.
+  rateEtb           Float    // Rate in ETB per meter or m2
+  unitType          String   // PER_METER, PER_M2, PER_DESIGN, PERCENTAGE
+  distributionBasis String   // INDIVIDUAL, TEAM
+  appraisalFactor   Float    @default(1.0) // 0.5 for Operators/Assistants, 1.0 for Engineers/Mechanics
+  employeeItems     EmployeeIncentiveItem[]
+  createdAt         DateTime @default(now())
+}
+
+model EmployeeIncentive {
+  id                    String   @id @default(uuid())
+  employeeId            String
+  employee              User     @relation(fields: [employeeId], references: [id])
+  submittedById         String?
+  submittedBy           User?    @relation("IncentiveSubmitter", fields: [submittedById], references: [id])
+  projectId             String
+  periodMonth           Int      // 1-12
+  periodYear            Int      // 2026
+  directAmount          Float    @default(0.0)
+  appraisalScorePercent Float    @default(0.0)
+  appraisalRecorded     Boolean  @default(false)
+  appraisalAmount       Float    @default(0.0)
+  isSpecialTaskforce    Boolean  @default(false)
+  taskforceMultiplier   Float    @default(1.0) // 2.0 if special taskforce
+  isDisqualified        Boolean  @default(false)
+  disqualificationReason String?
+  totalPayable          Float    @default(0.0)
+  status                String   @default("SUBMITTED") // SUBMITTED, UNDER_REVIEW, APPROVED, REJECTED, PAID
+  items                 EmployeeIncentiveItem[]
+  approvalInstances     ApprovalInstance[]
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+
+  @@index([projectId, status])
+  @@index([employeeId, periodYear, periodMonth])
+}
+
+model EmployeeIncentiveItem {
+  id                    String           @id @default(uuid())
+  incentiveId           String
+  incentive             EmployeeIncentive @relation(fields: [incentiveId], references: [id], onDelete: Cascade)
+  incentiveRateId       String
+  incentiveRate         IncentiveRate    @relation(fields: [incentiveRateId], references: [id])
+  activityType          String
+  soilCondition         String?
+  productionTier        String?
+  unitType              String
+  quantity              Float
+  rateEtb               Float
+  appraisalFactor       Float
+  directAmount          Float
+  createdAt             DateTime         @default(now())
+
+  @@index([incentiveId])
+}
+
+model AppraisalEvaluation {
+  id           String   @id @default(uuid())
+  employeeId   String
+  employee     User     @relation("EvaluatedEmployee", fields: [employeeId], references: [id])
+  periodMonth  Int
+  periodYear   Int
+  evaluatorId  String
+  evaluator    User     @relation("Evaluator", fields: [evaluatorId], references: [id])
+  scorePercent Float    // 0 to 100%
+  remarks      String?
+  createdAt    DateTime @default(now())
+}
+
+// ------------------------------------------------------------
+// 8. DYNAMIC SYSTEM CONFIGURATION STORE
+// ------------------------------------------------------------
+
+model SystemConfig {
+  id          String   @id @default(uuid())
+  key         String   @unique
+  value       String
+  group       String   // GENERAL, APPROVALS, FLEET, INCENTIVES
+  description String?
+  updatedAt   DateTime @updatedAt
+}
+
+// ------------------------------------------------------------
+// 9. GEOTECHNICAL BOREHOLE STRATIGRAPHY & ANCHOR PULL-OUT TESTING (ToR Sec 3.2.3)
+// ------------------------------------------------------------
+
+model BoreholeLog {
+  id              String             @id @default(uuid())
+  projectId       String
+  project         Project            @relation(fields: [projectId], references: [id])
+  boreholeId      String             // e.g. BH-01, BH-02
+  drillingDate    DateTime
+  rigModel        String             // e.g. Soilmec SR-45, Casagrande B125
+  totalDepthM     Float              // in meters
+  waterTableM     Float?             // depth to groundwater table in meters
+  coordinates     String?            // Easting / Northing
+  remarks         String?
+  strataLayers    BoreholeStrata[]
+  createdAt       DateTime           @default(now())
+  updatedAt       DateTime           @updatedAt
+
+  @@unique([projectId, boreholeId])
+}
+
+model BoreholeStrata {
+  id            String      @id @default(uuid())
+  boreholeLogId String
+  boreholeLog   BoreholeLog @relation(fields: [boreholeLogId], references: [id], onDelete: Cascade)
+  layerOrder    Int         // 1, 2, 3...
+  depthFromM    Float
+  depthToM      Float
+  soilType      String      // FILL, WEATHERED_BASALT, WELDED_TUFF, IGNIMBRITE, CLAY, GRAVEL
+  description   String      // Detailed engineering description
+  sptNValue     Int?        // Standard Penetration Test blow count
+  consistency   String?     // Soft, Stiff, Very Dense, Hard Rock
+  colorHex      String      @default("#795548") // For visual stratigraphic rendering
+}
+
+model AnchorTestRecord {
+  id             String             @id @default(uuid())
+  projectId      String
+  project        Project            @relation(fields: [projectId], references: [id])
+  anchorId       String             // e.g. GA-ROW1-04
+  testDate       DateTime
+  testType       String             // SUITABILITY, ACCEPTANCE, INVESTIGATION (EBCS/Eurocode 7)
+  anchorLengthM  Float
+  freeLengthM    Float
+  bondLengthM    Float
+  inclinationDeg Float              @default(15.0)
+  designLoadKn   Float              // Proof load target, e.g. 350 kN
+  maxProofLoadKn Float              // Max test load, e.g. 525 kN (1.5 x Design Load)
+  creepRateMmHr  Float?             // Creep rate at max load (mm/log cycle)
+  status         String             @default("PASSED") // PASSED, FAILED, INCONCLUSIVE
+  testedBy       String
+  remarks        String?
+  testSteps      AnchorTestStep[]
+  createdAt      DateTime           @default(now())
+  updatedAt      DateTime           @updatedAt
+
+  @@unique([projectId, anchorId])
+}
+
+model AnchorTestStep {
+  id             String           @id @default(uuid())
+  anchorRecordId String
+  anchorRecord   AnchorTestRecord @relation(fields: [anchorRecordId], references: [id], onDelete: Cascade)
+  stepOrder      Int              // 1 to N
+  loadStageKn    Float            // 0, 87.5, 175, 262.5, 350, 437.5, 525 kN
+  gaugeReadingMm Float            // Displacement gauge reading in mm
+  elasticElongMm Float            // Calculated elastic displacement
+  plasticDeformMm Float           // Plastic deformation
+  holdTimeMin    Int              @default(5)
+  isUnloading    Boolean          @default(false)
+}
+
+// ------------------------------------------------------------
+// 10. CENTRAL STORE & INVENTORY STOCK CARD LEDGER (ToR Sec 3.5.2)
+// ------------------------------------------------------------
+
+model StoreItem {
+  id               String               @id @default(uuid())
+  itemCode         String               @unique // e.g. SP-BETEK-BK47, OIL-15W40-DRUM, CEMENT-OPC-42.5
+  name             String               // e.g. Betek BK47 Tungsten Carbide Bullet Teeth
+  category         String               // CONSUMABLE_TOOLING, LUBRICANT, FILTERS, SPARE_PARTS, RAW_MATERIAL
+  unit             String               // PCS, LITERS, BAGS, SETS, KG
+  unitPriceEtb     Float
+  currentStock     Float                @default(0.0)
+  reorderLevel     Float                @default(10.0)
+  minimumStock     Float                @default(5.0)
+  binLocation      String               // e.g. Shelf B4-Bin 12 (Central Yard Akaki)
+  movements        StoreStockMovement[]
+  createdAt        DateTime             @default(now())
+  updatedAt        DateTime             @updatedAt
+}
+
+model StoreStockMovement {
+  id            String      @id @default(uuid())
+  itemId        String
+  item          StoreItem   @relation(fields: [itemId], references: [id])
+  movementType  String      // RECEIPT (GRN), ISSUE (SIV), RETURN, ADJUSTMENT
+  quantity      Float
+  balanceAfter  Float
+  unitCostEtb   Float
+  projectId     String?     // Project to which stock was issued
+  project       Project?    @relation(fields: [projectId], references: [id])
+  referenceDoc  String      // e.g. GRN-2026-089, SIV-2026-142
+  batchNumber   String?
+  issuedTo      String?     // Recipient name/crew
+  remarks       String?
+  movementDate  DateTime    @default(now())
+}
+
+// ------------------------------------------------------------
+// ADDITIVE: YOS-DEL-001-26 permission & workflow layer.
+// These tables are purely additive; no existing model is modified.
+// §4 Roles & Access, §8 Request & Approval, §7 Budgeting workflow.
+// ------------------------------------------------------------
+
+model Permission {
+  id          String   @id @default(uuid())
+  key         String   @unique // e.g. report.daily.approve
+  module      String   // M01..M05
+  description String?
+  createdAt   DateTime @default(now())
+  rolePermissions RolePermission[]
+}
+
+model RolePermission {
+  id             String   @id @default(uuid())
+  roleId         String
+  role           Role     @relation(fields: [roleId], references: [id])
+  permissionId   String
+  permission     Permission @relation(fields: [permissionId], references: [id])
+  scopeType      String   // OWN, PROJECT, DEPARTMENT, WING, COMPANY
+  scopeValue     String?  // project_id / department_id / wing, null for COMPANY
+  granted        Boolean  @default(true)
+  effectiveFrom  DateTime @default(now())
+  effectiveTo    DateTime?
+  createdAt      DateTime @default(now())
+
+  @@unique([roleId, permissionId, scopeType, scopeValue])
+}
+
+model FinancialLimit {
+  id             String   @id @default(uuid())
+  roleId         String?
+  role           Role?    @relation(fields: [roleId], references: [id])
+  positionId     String?  // future
+  category       String   // e.g. EQUIPMENT, FUEL, PAYMENT, MATERIAL
+  maxAmount      Float
+  currency       String   @default("ETB")
+  effectiveFrom  DateTime @default(now())
+  effectiveTo    DateTime?
+  createdAt      DateTime @default(now())
+}
+
+model Delegation {
+  id             String   @id @default(uuid())
+  fromUserId     String
+  fromUser       User     @relation("DelegationFrom", fields: [fromUserId], references: [id], onDelete: Cascade)
+  toUserId       String
+  toUser         User     @relation("DelegationTo", fields: [toUserId], references: [id], onDelete: Cascade)
+  scope          String   // a permission key or 'ALL'
+  startsAt       DateTime
+  endsAt         DateTime
+  reason         String?
+  approvedById   String?
+  approvedBy     User?    @relation("DelegationApprovedBy", fields: [approvedById], references: [id])
+  createdAt      DateTime @default(now())
+}
+
+// Approval routing (versioned) — additive to existing Request.approvalHistory
+model ApprovalRoute {
+  id              String   @id @default(uuid())
+  code            String   @unique
+  category        String
+  departmentId    String?
+  department      Department? @relation(fields: [departmentId], references: [id])
+  wing            String?  // CIVIL, MECH, CENTRAL
+  minAmount       Float    @default(0)
+  maxAmount       Float    // upper bound threshold
+  priority        Int      @default(0)
+  version         Int      @default(1)
+  active          Boolean  @default(true)
+  steps           ApprovalRouteStep[]
+  instances       ApprovalInstance[]
+  createdAt       DateTime @default(now())
+}
+
+model ApprovalRouteStep {
+  id             String   @id @default(uuid())
+  routeId        String
+  route          ApprovalRoute @relation(fields: [routeId], references: [id], onDelete: Cascade)
+  stepNo         Int
+  mode           String   @default("SEQUENTIAL") // SEQUENTIAL, PARALLEL
+  approverRoleId String
+  approverRole   Role     @relation(fields: [approverRoleId], references: [id])
+  approvalLimit  Float?   // amount limit for this step
+  slaHours       Int?     // SLA in hours
+  onTimeout      String   @default("ESCALATE") // ESCALATE, NOTIFY
+  createdAt      DateTime @default(now())
+
+  @@unique([routeId, stepNo])
+}
+
+model ApprovalInstance {
+  id             String   @id @default(uuid())
+  requestId      String
+  request        Request  @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  employeeIncentiveId String?
+  employeeIncentive EmployeeIncentive? @relation(fields: [employeeIncentiveId], references: [id], onDelete: Cascade)
+  routeId        String
+  route          ApprovalRoute @relation(fields: [routeId], references: [id])
+  routeVersion   Int
+  status         String   @default("SUBMITTED") // SUBMITTED, UNDER_REVIEW, APPROVED, REJECTED, RETURNED, CLOSED
+  currentStep    Int      @default(1)
+  startedAt      DateTime @default(now())
+  completedAt    DateTime?
+  actions        ApprovalStepAction[]
+  createdAt      DateTime @default(now())
+
+  @@index([employeeIncentiveId, status])
+}
+
+model ApprovalStepAction {
+  id          String   @id @default(uuid())
+  instanceId  String
+  instance    ApprovalInstance @relation(fields: [instanceId], references: [id], onDelete: Cascade)
+  stepNo      Int
+  approverId  String
+  approver    User     @relation(fields: [approverId], references: [id])
+  action      String   // REVIEW, RECOMMEND, APPROVE, RETURN, REJECT, DELEGATE, ESCALATE
+  comment     String?
+  actedAt     DateTime @default(now())
+}
+
+// Budgeting workflow (additive to ProjectBudget) — §7
+model BudgetCategory {
+  id          String   @id @default(uuid())
+  code        String   @unique
+  name        String
+  parentId    String?
+  parent      BudgetCategory? @relation("BudgetCategoryParent", fields: [parentId], references: [id])
+  children    BudgetCategory[] @relation("BudgetCategoryParent")
+  kind        String   // REVENUE, COST
+  isActive    Boolean  @default(true)
+  budgetLines BudgetLine[]
+}
+
+model BudgetLine {
+  id           String   @id @default(uuid())
+  budgetId     String
+  budget       ProjectBudget @relation(fields: [budgetId], references: [id], onDelete: Cascade)
+  categoryId   String
+  category     BudgetCategory @relation(fields: [categoryId], references: [id])
+  description  String
+  qty          Float
+  unit         String
+  rate         Float
+  amount       Float
+  notes        String?
+  createdAt    DateTime @default(now())
+}
+
+model BudgetRevision {
+  id             String   @id @default(uuid())
+  budgetId       String
+  budget         ProjectBudget @relation(fields: [budgetId], references: [id])
+  fromVersion    Int
+  toVersion      Int
+  reason         String
+  requestedById  String
+  requestedBy    User     @relation("BudgetRevisionRequestedBy", fields: [requestedById], references: [id])
+  approvedById   String?
+  approvedBy     User?    @relation("BudgetRevisionApprovedBy", fields: [approvedById], references: [id])
+  createdAt      DateTime @default(now())
+}
+
+model CompanyTarget {
+  id          String   @id @default(uuid())
+  year        Int
+  metric      String
+  wing        String   // CIVIL, MECHANICAL, CENTRAL
+  targetValue Float
+  unit        String
+  approvedById String?
+  approvedBy  User?    @relation(fields: [approvedById], references: [id])
+  createdAt   DateTime @default(now())
+
+  @@unique([year, metric, wing])
+}
+
+// ------------------------------------------------------------
+// ADDITIVE: Maintenance job cards (persisted, replaces in-memory)
+// ------------------------------------------------------------
+
+model JobCard {
+  id              String   @id @default(uuid())
+  jobNumber       String   @unique // JC-2026-0041
+  equipmentId     String
+  equipment       EquipmentMaster @relation(fields: [equipmentId], references: [id])
+  assignedMechanicId String
+  assignedMechanic User     @relation(fields: [assignedMechanicId], references: [id])
+  serviceType     String   // PREVENTIVE_250H, PREVENTIVE_500H, EMERGENCY_REPAIR, OVERHAUL
+  currentHours    Float
+  reportedIssue   String
+  status          String   @default("OPEN") // OPEN, IN_PROGRESS, AWAITING_PARTS, COMPLETED
+  openedDate      DateTime @default(now())
+  completedDate   DateTime?
+  partsUsed       String?    // JSON string: [{partName, partNumber, qty, unitCost}]
+  laborHours      Float    @default(0)
+  totalCost       Float    @default(0)
+  workDone        String?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+}
