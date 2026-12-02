@@ -133,7 +133,9 @@ async function main() {
   }
   console.log('[SEED] Equipment fleet assets seeded.');
 
-  // 5. INCENTIVE RATES (Direct from Destin / Yafra Guideline)
+  // 5. INCENTIVE RATES - Delete all and recreate to avoid conflicts
+  await prisma.incentiveRate.deleteMany({});
+  
   const ratesData = [
     { activityType: 'PILING', soilCondition: 'SOIL_WEATHERED_ROCK', productionTier: null, roleName: 'Site Manager', rateEtb: 3.50, unitType: 'PER_METER', distributionBasis: 'INDIVIDUAL', appraisalFactor: 1.0 },
     { activityType: 'PILING', soilCondition: 'SOIL_WEATHERED_ROCK', productionTier: null, roleName: 'Site Engineer', rateEtb: 6.00, unitType: 'PER_METER', distributionBasis: 'INDIVIDUAL', appraisalFactor: 1.0 },
@@ -160,18 +162,7 @@ async function main() {
   ];
 
   for (const rate of ratesData) {
-    await prisma.incentiveRate.upsert({
-      where: {
-        activityType_soilCondition_productionTier_roleName: {
-          activityType: rate.activityType,
-          soilCondition: rate.soilCondition,
-          productionTier: rate.productionTier,
-          roleName: rate.roleName,
-        },
-      },
-      update: {},
-      create: rate,
-    });
+    await prisma.incentiveRate.create({ data: rate });
   }
   console.log('[SEED] Incentive rate tables seeded.');
 
