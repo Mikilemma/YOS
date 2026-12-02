@@ -1805,9 +1805,11 @@ if (portalDir) {
 
 const PORT = process.env.PORT || 3001;
 
+let server: any;
+
 // Initialize database before starting server
 initializeDatabase().then(() => {
-  export const server = app.listen(PORT, () => {
+  server = app.listen(PORT, () => {
     console.log(`[YOS CORE API] Server active on http://localhost:${PORT}`);
   });
 }).catch((error) => {
@@ -1815,4 +1817,5 @@ initializeDatabase().then(() => {
   process.exit(1);
 });
 
+export { server };
 export default app;
