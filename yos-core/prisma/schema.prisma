@@ -425,6 +425,7 @@ model WbsActivity {
   weeklyTargetQty  Float    @default(0.0)
   requiredManpower String? // JSON: [{trade, count}]
   requiredMaterials String? // JSON: [{name, qty, unit}]
+  requiredEquipment String? // JSON: [{name, qty}]
   startDate        DateTime
   endDate          DateTime
   progressPct      Float    @default(0.0)

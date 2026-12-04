@@ -2,12 +2,12 @@
 
 interface Activity {
   id:string; name:string; unit:string; plannedQty:number; actualQty:number|null; progressPct:number|null;
-  startDate:string; endDate:string; requiredManpower?:string; requiredMaterials?:string;
+  startDate:string; endDate:string; requiredManpower?:string; requiredMaterials?:string; requiredEquipment?:string;
 }
-function resources(raw:string|undefined, kind:'crew'|'materials') {
+function resources(raw:string|undefined, kind:'crew'|'materials'|'equipment') {
   if (!raw) return '';
   try {
-    return JSON.parse(raw).map((item:any) => kind==='crew' ? item.count+' '+item.trade : item.qty+' '+item.unit+' '+item.name).join(', ');
+    return JSON.parse(raw).map((item:any) => kind==='crew' ? item.count+' '+item.trade : kind==='equipment' ? item.qty+' × '+item.name : item.qty+' '+item.unit+' '+item.name).join(', ');
   } catch {return 'Resource details unavailable';}
 }
 export default function ActivitySchedule({activities}:{activities:Activity[]}) {
@@ -26,6 +26,6 @@ export default function ActivitySchedule({activities}:{activities:Activity[]}) {
       <h4 className="font-semibold">{String(label)}</h4>{(rows as Activity[]).length===0 && <p>None</p>}
       {(rows as Activity[]).map(a=><p key={a.id}>{a.name} · {a.startDate.slice(0,10)} to {a.endDate.slice(0,10)}</p>)}
     </div>)}</div>
-    <details><summary>Required manpower and materials</summary>{activities.map(a=><p key={a.id}>{a.name} · {[resources(a.requiredManpower,'crew'), resources(a.requiredMaterials,'materials')].filter(Boolean).join(' / ') || 'No requirements entered'}</p>)}</details>
+    <details><summary>Required manpower, materials and equipment</summary>{activities.map(a=><p key={a.id}>{a.name} · {[resources(a.requiredManpower,'crew'), resources(a.requiredMaterials,'materials'), resources(a.requiredEquipment,'equipment')].filter(Boolean).join(' / ') || 'No requirements entered'}</p>)}</details>
   </section>;
 }

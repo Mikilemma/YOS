@@ -1,4 +1,5 @@
 import prisma from '../prisma';
+import { PlanningService } from './planning.service';
 
 export interface BudgetVarianceSummary {
   projectId: string;
@@ -11,6 +12,7 @@ export interface BudgetVarianceSummary {
   costVariance: number;
   estimatedCostAtCompletion: number | null;
   costPerProductionUnit: number | null;
+  productionUnit: string | null;
   earnedValue: number | null;
   costPerformanceIndex: number | null;
   schedulePerformanceIndex: number | null;
@@ -64,10 +66,10 @@ export class BudgetService {
         where: { projectId },
         orderBy: [{ weekNumber: 'asc' }, { equipmentId: 'asc' }],
       }),
-      prisma.wbsActivity.findMany({ where: { projectId } }),
+      PlanningService.getProjectWBS(projectId),
       prisma.dailyProductionLog.findMany({
         where: { dailyReport: { projectId, approvalStatus: 'APPROVED' } },
-        select: { quantityExecuted: true },
+        select: { quantityExecuted: true, unit: true },
       }),
     ]);
 
@@ -107,19 +109,30 @@ export class BudgetService {
       };
     });
 
-    // EAC: based on average WBS progress
-    const avgProgress = wbsActivities.length > 0
-      ? wbsActivities.reduce((sum, a) => sum + a.progressPct, 0) / wbsActivities.length
+    // EAC: average of each activity's own approved-production progress (unit-free, same
+    // calculation as the civil dashboard). The stored wbsActivity.progressPct column is
+    // never maintained, and activities without measurable production contribute nothing.
+    const measuredProgress = wbsActivities
+      .map((a) => a.progressPct)
+      .filter((p): p is number => p !== null);
+    const avgProgress = measuredProgress.length > 0
+      ? measuredProgress.reduce((sum, p) => sum + p, 0) / measuredProgress.length
       : 0;
     const estimatedCostAtCompletion = avgProgress > 0
       ? Number((totalActual / (avgProgress / 100)).toFixed(2))
       : null;
 
-    // Cost per production unit
-    const totalQty = productionLogs.reduce((sum, p) => sum + p.quantityExecuted, 0);
-    const costPerProductionUnit = totalQty > 0
-      ? Number((totalActual / totalQty).toFixed(2))
-      : null;
+    // Cost per production unit: quantities in different units (ml, m2, m3) cannot be summed,
+    // so the metric is only reported when the project records a single production unit.
+    const quantitiesByUnit = new Map<string, number>();
+    for (const log of productionLogs) {
+      quantitiesByUnit.set(log.unit, (quantitiesByUnit.get(log.unit) ?? 0) + log.quantityExecuted);
+    }
+    const recordedUnits = [...quantitiesByUnit.entries()].filter(([, quantity]) => quantity > 0);
+    const productionUnit = recordedUnits.length === 1 ? recordedUnits[0][0] : null;
+    const costPerProductionUnit = productionUnit === null
+      ? null
+      : Number((totalActual / recordedUnits[0][1]).toFixed(2));
 
     return {
       projectId: project.id,
@@ -132,6 +145,7 @@ export class BudgetService {
       costVariance: totalApproved - totalActual,
       estimatedCostAtCompletion,
       costPerProductionUnit,
+      productionUnit,
       earnedValue: null,
       costPerformanceIndex: null,
       schedulePerformanceIndex: null,

@@ -27,6 +27,51 @@ function reviewRoles(steps:{stepNo:number;mode:string;approverRoleId:string}[], 
   return roles;
 }
 
+const REVIEW_KEYS=['module.approvals.review','request.review'];
+type RequestScope={projectId?:string|null;departmentId:string;wing:string};
+
+// The in-memory twin of the filter RequestService.scope builds, so a step never
+// notifies someone who would be refused for lack of authority over this request.
+function grantCoversRequest(
+  grant:{scopeType:string;scopeValue:string|null},
+  user:{departmentId:string;departmentWing:string;projectIds:string[]},
+  scope:RequestScope
+) {
+  if(grant.scopeType==='COMPANY') return true;
+  if(grant.scopeType==='PROJECT') return !!scope.projectId && user.projectIds.some(id=>!grant.scopeValue || id===grant.scopeValue);
+  if(grant.scopeType==='DEPARTMENT') return scope.departmentId===(grant.scopeValue || user.departmentId);
+  if(grant.scopeType==='WING') return scope.wing===(grant.scopeValue || user.departmentWing);
+  return false; // OWN only ever covers the requester's own requisitions.
+}
+
+async function stepRecipients(tx:Prisma.TransactionClient,roleIds:string[],scope:RequestScope,excludeUserId:string) {
+  const now=new Date();
+  const users=await tx.user.findMany({
+    where:{isActive:true,id:{not:excludeUserId},roleId:{in:roleIds}},
+    select:{
+      id:true,departmentId:true,department:{select:{wing:true}},assignments:{where:{isActive:true},select:{projectId:true}},
+      role:{select:{rolePermissions:{where:{granted:true,effectiveFrom:{lte:now},OR:[{effectiveTo:null},{effectiveTo:{gte:now}}]},select:{scopeType:true,scopeValue:true,permission:{select:{key:true}}}}}},
+    },
+  });
+  return users.filter(user=>user.role.rolePermissions.some(grant=>
+    REVIEW_KEYS.includes(grant.permission.key) && grantCoversRequest(grant,{
+      departmentId:user.departmentId,departmentWing:user.department.wing,
+      projectIds:user.assignments.map(a=>a.projectId),
+    },scope)
+  )).map(user=>user.id);
+}
+
+async function notifyApprovalNeeded(tx:Prisma.TransactionClient,recipients:string[],request:{id:string;referenceNo:string;category:string},suffix:string) {
+  if(!recipients.length) return;
+  await tx.notification.createMany({
+    data:recipients.map(userId=>({
+      userId,type:'REQUEST_APPROVAL_NEEDED',
+      message:`Request ${request.referenceNo} (${request.category}) is awaiting ${suffix}.`,
+      linkEntityType:'Request',linkEntityId:request.id,
+    })),
+  });
+}
+
 export class RequestService {
   static async scope(userId:string, permission:string, includeOwn=false):Promise<Prisma.RequestWhereInput> {
     const user=await prisma.user.findFirstOrThrow({where:{id:userId,isActive:true},include:{department:true,assignments:{where:{isActive:true},select:{projectId:true}}}});
@@ -152,38 +197,27 @@ export class RequestService {
       });
 
       // Additive: create ApprovalInstance linked to this request (§8)
-      if (route) {
-        const firstStep = route.steps[0];
-        await tx.approvalInstance.create({
-          data: {
-            requestId: request.id,
-            routeId: route.id,
-            routeVersion: route.version,
-            status: 'UNDER_REVIEW',
-            currentStep: firstStep ? firstStep.stepNo : 1,
-            startedAt: new Date(),
-          },
-        });
-      }
-
-      // Notify every active user whose role can review or approve this request
-      // under the same scope rules used by processApprovalAction.
       const firstStep = route.steps[0];
-      const recipients = await tx.user.findMany({
-        where: { isActive: true, id: { not: validUserId }, roleId: {in: reviewRoles(route.steps,firstStep.stepNo)} },
-        select: { id: true },
+      await tx.approvalInstance.create({
+        data: {
+          requestId: request.id,
+          routeId: route.id,
+          routeVersion: route.version,
+          status: 'UNDER_REVIEW',
+          currentStep: firstStep.stepNo,
+          startedAt: new Date(),
+        },
       });
-      if (recipients.length) {
-        await tx.notification.createMany({
-          data: recipients.map(({ id }) => ({
-            userId: id,
-            type: 'REQUEST_APPROVAL_NEEDED',
-            message: `Request ${request.referenceNo} (${request.category}) is awaiting review.`,
-            linkEntityType: 'Request',
-            linkEntityId: request.id,
-          })),
-        });
-      }
+
+      // Alert the first step's reviewers, limited to users with authority over
+      // this requisition (the same rule processApprovalAction enforces).
+      const recipients = await stepRecipients(
+        tx,
+        reviewRoles(route.steps, firstStep.stepNo),
+        { projectId: data.projectId, departmentId: validDeptId, wing: department.wing },
+        validUserId
+      );
+      await notifyApprovalNeeded(tx, recipients, request, 'review');
 
       await tx.auditLog.create({
         data: {
@@ -313,22 +347,25 @@ export class RequestService {
       await tx.approvalHistory.create({
         data: { requestId, actionById: approverUserId, actionType: action, remarks },
       });
-      if (!terminal && groupComplete && nextStep) {
-        const nextRecipients = await tx.user.findMany({
-          where: { isActive: true, id: { not: approverUserId }, roleId: {in: reviewRoles(route.steps,nextStep.stepNo)} },
-          select: { id: true },
+      if (terminal && request.requestedById !== approverUserId) {
+        await tx.notification.create({
+          data: {
+            userId: request.requestedById,
+            type: `REQUEST_${nextStatus}`,
+            message: `Request ${request.referenceNo} (${request.category}) was ${nextStatus.toLowerCase()} by ${approver.role.roleName}.`,
+            linkEntityType: 'Request',
+            linkEntityId: request.id,
+          },
         });
-        if (nextRecipients.length) {
-          await tx.notification.createMany({
-            data: nextRecipients.map(({ id }) => ({
-              userId: id,
-              type: 'REQUEST_APPROVAL_NEEDED',
-              message: `Request ${request.referenceNo} (${request.category}) is awaiting your review.`,
-              linkEntityType: 'Request',
-              linkEntityId: request.id,
-            })),
-          });
-        }
+      }
+      if (!terminal && groupComplete && nextStep) {
+        const nextRecipients = await stepRecipients(
+          tx,
+          reviewRoles(route.steps, nextStep.stepNo),
+          { projectId: request.projectId, departmentId: request.departmentId, wing: request.department.wing },
+          approverUserId
+        );
+        await notifyApprovalNeeded(tx, nextRecipients, request, 'your review');
       }
       await tx.approvalStepAction.create({
         data: {

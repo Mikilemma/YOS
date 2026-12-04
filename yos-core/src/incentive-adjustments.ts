@@ -3,7 +3,23 @@ import {z} from 'zod';
 import prisma from './prisma';
 import {authenticateToken,AuthenticatedRequest} from './middleware/auth';
 import {PermissionService} from './services/permission.service';
+import {getAppraisalWeights, saveAppraisalWeights} from './services/appraisal-weights';
 export const incentiveAdjustments=Router();
+incentiveAdjustments.get('/appraisal-weights',authenticateToken,async(_req,res,next)=>{
+  try{res.json({weights:await getAppraisalWeights()});}
+  catch(e){next(e)}
+});
+incentiveAdjustments.put('/appraisal-weights',authenticateToken,async(req:AuthenticatedRequest,res,next)=>{
+  try{
+    const actor=await prisma.user.findUniqueOrThrow({where:{id:req.user!.id},include:{role:true}});
+    const grants=await PermissionService.resolveGrants(actor.roleId);
+    const allowed=grants.some(g=>['module.incentives.approve','module.incentives.configure'].includes(g.key));
+    if(!allowed){res.status(403).json({error:'Managing appraisal weights requires incentive approval authority.'});return;}
+    const weights=await saveAppraisalWeights(req.body?.weights ?? req.body);
+    await prisma.auditLog.create({data:{userId:actor.id,entityType:'SystemConfig',entityId:'incentive.appraisal_weights',action:'UPDATE_APPRAISAL_WEIGHTS',postState:JSON.stringify(weights)}});
+    res.json({weights});
+  }catch(e:any){res.status(400).json({error:e.message});}
+});
 incentiveAdjustments.patch('/:id/adjustment',authenticateToken,async(req:AuthenticatedRequest,res,next)=>{
   const parsed=z.object({action:z.enum(['ASSIGN_TASKFORCE','REMOVE_TASKFORCE','DISQUALIFY']),reason:z.string().trim().min(1).max(2000)}).safeParse(req.body);
   if(!parsed.success){res.status(400).json({error:'Select an adjustment and enter the decision or verification reference.'});return;}

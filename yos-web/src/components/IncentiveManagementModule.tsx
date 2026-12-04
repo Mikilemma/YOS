@@ -21,7 +21,8 @@ type IncentiveEmployee = {
   role: { roleName: string };
 };
 
-const appraisalWeights: Record<string, number> = { productivity: 35, schedule: 20, quality: 15, hse: 15, equipmentCare: 10, attendance: 5 };
+const defaultAppraisalWeights: Record<string, number> = { productivity: 35, schedule: 20, quality: 15, hse: 15, equipmentCare: 10, attendance: 5 };
+const appraisalLabels: Record<string, string> = { productivity: 'Productivity', schedule: 'Schedule', quality: 'Quality', hse: 'HSE', equipmentCare: 'Equipment care', attendance: 'Attendance' };
 type IncentiveStatement = {
   id: string;
   createdAt: string;
@@ -104,6 +105,9 @@ export default function IncentiveManagementModule({
   const canApprove = permissions.includes('module.incentives.approve');
   const [statements, setStatements] = useState<IncentiveStatement[]>([]);
   const [appraisalScores, setAppraisalScores] = useState<Record<string, Record<string,string>>>({});
+  const [appraisalWeights, setAppraisalWeights] = useState<Record<string, number>>(defaultAppraisalWeights);
+  const [weightDraft, setWeightDraft] = useState<Record<string, string>>({});
+  const [weightsSaved, setWeightsSaved] = useState('');
   const [remarks, setRemarks] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -172,6 +176,35 @@ export default function IncentiveManagementModule({
       cancelled = true;
     };
   }, [selectedProjectId, activeRole.username]);
+
+  useEffect(() => {
+    let cancelled = false;
+    projectData('/incentives/appraisal-weights')
+      .then((result) => {
+        if (cancelled) return;
+        const weights = result.weights || defaultAppraisalWeights;
+        setAppraisalWeights(weights);
+        setWeightDraft(Object.fromEntries(Object.entries(weights).map(([key, value]) => [key, String(value)])));
+      })
+      .catch(() => { /* keep the documented defaults when the setting cannot be read */ });
+    return () => { cancelled = true; };
+  }, []);
+
+  const saveWeights = async () => {
+    setSaving(true);
+    setError(null);
+    setWeightsSaved('');
+    try {
+      const result = await projectData('/incentives/appraisal-weights', { weights: Object.fromEntries(Object.entries(weightDraft).map(([key, value]) => [key, Number(value)])) }, 'PUT');
+      setAppraisalWeights(result.weights);
+      setWeightDraft(Object.fromEntries(Object.entries(result.weights).map(([key, value]) => [key, String(value)])));
+      setWeightsSaved('Appraisal weights updated. New appraisals use these percentages.');
+    } catch (weightError) {
+      setError(weightError instanceof Error ? weightError.message : 'Unable to save appraisal weights');
+    } finally {
+      setSaving(false);
+    }
+  };
 
   const handlePayment = async (statement: IncentiveStatement, confirmed = false) => {
     setError(null);
@@ -270,6 +303,25 @@ export default function IncentiveManagementModule({
         <div role="status" className="rounded-xl border border-border-strong bg-surface-2 p-3 text-sm font-semibold text-brand">
           {feedback}
         </div>
+      )}
+
+      {canApprove && (
+        <details className="rounded-2xl border border-border-subtle bg-surface-1 p-4 shadow-sm">
+          <summary className="font-semibold text-brand">Appraisal weighting</summary>
+          <p className="mt-1 text-xs text-text-2">The first approver scores each component; the weighted total must add up to 100%.</p>
+          <form className="mt-3 flex flex-wrap items-end gap-3" onSubmit={(event) => { event.preventDefault(); void saveWeights(); }}>
+            {Object.keys(defaultAppraisalWeights).map((key) => (
+              <label key={key} className="grid gap-1 text-xs">{appraisalLabels[key]} (%)
+                <input type="number" min="0" max="100" step="0.5" className="w-24 rounded-lg border border-border-strong p-2"
+                  value={weightDraft[key] ?? ''}
+                  onChange={(event) => setWeightDraft((current) => ({ ...current, [key]: event.target.value }))} />
+              </label>
+            ))}
+            <button type="submit" disabled={saving} className="rounded-lg bg-brand px-3 py-2 text-xs font-semibold text-on-brand disabled:opacity-50">Save weights</button>
+            <span className="text-xs text-text-2">Total: {Object.values(weightDraft).reduce((sum, value) => sum + (Number(value) || 0), 0)}%</span>
+          </form>
+          {weightsSaved && <p role="status" className="mt-2 text-xs font-semibold text-brand">{weightsSaved}</p>}
+        </details>
       )}
 
       <section className="overflow-hidden rounded-2xl border border-border-subtle bg-surface-1 shadow-sm">

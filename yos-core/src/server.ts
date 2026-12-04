@@ -761,6 +761,17 @@ app.get('/api/planning/:projectId/wbs', optionalAuth, requirePermission('module.
   }
 });
 
+app.get('/api/planning/:projectId/forecast', optionalAuth, requirePermission('module.planning.view', {
+  scopeValueFrom: 'params', scopeValueParam: 'projectId',
+}), async (req: Request, res: Response) => {
+  try {
+    const forecast = await PlanningService.getCompletionForecast(req.params.projectId);
+    res.json({ forecast });
+  } catch (err: any) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
 app.get('/api/planning/:projectId/scurve', optionalAuth, requirePermission('module.planning.view', {
   scopeValueFrom: 'params', scopeValueParam: 'projectId',
 }), async (req: Request, res: Response) => {
@@ -1864,17 +1875,19 @@ app.get('/api/reports/daily/summary', optionalAuth, requireAnyScopePermission('m
     const materials: Record<string, { received: number; consumed: number; wastage: number; unit: string }> = {};
     for (const r of reports) {
       for (const p of r.productionLogs) {
-        if (!production[p.activityName]) production[p.activityName] = { planned: 0, actual: 0, unit: p.unit };
-        production[p.activityName].planned += (p as any).plannedQuantity ?? 0;
-        production[p.activityName].actual += p.quantityExecuted;
+        const key = p.activityName + ' | ' + p.unit;
+        if (!production[key]) production[key] = { planned: 0, actual: 0, unit: p.unit };
+        production[key].planned += (p as any).plannedQuantity ?? 0;
+        production[key].actual += p.quantityExecuted;
       }
       for (const m of r.manpowerLogs) totalManHours += m.totalManHours;
       for (const e of r.equipmentLogs) totalEquipmentHours += e.workingHours;
       for (const mat of r.materialLogs) {
-        if (!materials[mat.materialName]) materials[mat.materialName] = { received: 0, consumed: 0, wastage: 0, unit: mat.unit };
-        materials[mat.materialName].received += mat.receivedQty;
-        materials[mat.materialName].consumed += mat.consumedQty;
-        materials[mat.materialName].wastage += (mat as any).wastageQty ?? 0;
+        const materialKey = mat.materialName + ' | ' + mat.unit;
+        if (!materials[materialKey]) materials[materialKey] = { received: 0, consumed: 0, wastage: 0, unit: mat.unit };
+        materials[materialKey].received += mat.receivedQty;
+        materials[materialKey].consumed += mat.consumedQty;
+        materials[materialKey].wastage += (mat as any).wastageQty ?? 0;
       }
     }
     res.json({ period, startDate, endDate, reportCount: reports.length, production, totalManHours, totalEquipmentHours, materials });

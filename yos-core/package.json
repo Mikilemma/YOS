@@ -13,6 +13,7 @@
     "prisma:generate": "prisma generate",
     "prisma:push": "prisma db push",
     "prisma:seed": "ts-node prisma/seed.ts && ts-node prisma/seed_permissions.ts",
+    "prisma:seed:demo": "ts-node prisma/seed_demo_requests.ts",
     "test:modules": "ts-node tests/verify_yos.ts",
     "test:report-workflow": "ts-node tests/verify_report_workflow.ts",
     "test:incentive-workflow": "ts-node tests/verify_incentive_workflow.ts",

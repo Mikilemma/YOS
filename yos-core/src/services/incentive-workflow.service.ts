@@ -2,6 +2,7 @@ import { Prisma } from '@prisma/client';
 import prisma from '../prisma';
 import { PermissionService, PermissionGrant } from './permission.service';
 import { resolveProjectAssignmentRole } from './project-assignment-role';
+import { getAppraisalWeights } from './appraisal-weights';
 
 const ACTIVE_INSTANCE_STATUSES = ['SUBMITTED', 'UNDER_REVIEW'];
 const ACTIVE_STATEMENT_STATUSES = ['SUBMITTED', 'UNDER_REVIEW'];
@@ -536,7 +537,7 @@ export class IncentiveWorkflowService {
       const isFirstStep = currentIndex === 0;
       let updatedStatementData: Prisma.EmployeeIncentiveUpdateInput = {};
       if (action === 'APPROVE' && isFirstStep && !statement.appraisalRecorded) {
-        const weights = { productivity: 35, schedule: 20, quality: 15, hse: 15, equipmentCare: 10, attendance: 5 };
+        const weights = await getAppraisalWeights();
         let weighted = 0;
         const components: Record<string, number> = {};
         for (const [key, weight] of Object.entries(weights)) {

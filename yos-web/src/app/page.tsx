@@ -67,6 +67,8 @@ import MechanicalDashboard from '../components/MechanicalDashboard';
 import RequestApprovalModule from '../components/RequestApprovalModule';
 import MyIncentives from '../components/MyIncentives';
 import ActivitySchedule from '../components/ActivitySchedule';
+import CivilDashboard from '../components/CivilDashboard';
+import PlanningForecast from '../components/PlanningForecast';
 import PlannedVsActualChart from '../components/PlannedVsActualChart';
 import ActivityEditor from '../components/ActivityEditor';
 import RevenueSummary from '../components/RevenueSummary';
@@ -713,6 +715,7 @@ export default function YOSDashboard() {
       icon: Building2,
       items: [
         { id: 'executive', name: 'Executive Dashboard', icon: TrendingUp, permissionKey: 'module.executive.view' },
+        { id: 'civil', name: 'Civil Dashboard', icon: HardHat, permissionKey: 'module.civil.view', altPermissionKey: 'module.executive.view' },
         { id: 'planning', name: 'Planning & S-Curves', icon: Calendar, permissionKey: 'module.planning.view' },
         {
           id: 'daily_report',
@@ -841,6 +844,7 @@ export default function YOSDashboard() {
   }
   const mobileShortNames: Record<string, string> = {
     executive: 'Dashboard',
+    civil: 'Civil',
     planning: 'Planning',
     daily_report: 'Site Diary',
     geotechnical: 'Geotech',
@@ -1194,6 +1198,7 @@ export default function YOSDashboard() {
           {activeTab === 'daily_report' && activeProject.latitude != null && activeProject.longitude != null && <iframe title="Project location" loading="lazy" className="w-full rounded-xl border" src={'https://maps.google.com/maps?output=embed&q='+encodeURIComponent(activeProject.latitude+','+activeProject.longitude)} />}
           {(activeTab==='executive' || activeTab==='daily_report') && <details className="rounded-xl border bg-surface-1 p-3"><summary>Project performance</summary><OperationsOverview key={activeTab+selectedProjectId} projects={projects} initialProject={activeTab==='daily_report'?selectedProjectId:''}/></details>}
           {activeTab === 'executive' && can('module.budget.view','COMPANY') && <RevenueSummary />}
+          {activeTab === 'civil' && <CivilDashboard projects={projects}/>}
           {activeTab === 'executive' && (
             <div className="space-y-6">
               {/* Header Title & Date Banner */}
@@ -1438,12 +1443,13 @@ export default function YOSDashboard() {
                   </p>
                 </div>
                 <div className="text-right">
-                  <div className="text-xs text-text-2">Overall Progress</div>
-                  <div className="text-2xl font-semibold text-brand">N/A</div>
-                  <div className="text-[10px] text-text-2 font-semibold">No validated schedule baseline</div>
+                  <div className="text-xs text-text-2">Contract completion</div>
+                  <div className="text-lg font-semibold text-brand">{new Date(activeProject.endDate).toLocaleDateString()}</div>
+                  <div className="text-[10px] text-text-2 font-semibold">Forecast below</div>
                 </div>
               </div>
 
+              <PlanningForecast projectId={selectedProjectId}/>
               <ActivitySchedule activities={wbsActivities}/>
               <PlannedVsActualChart activities={wbsActivities}/>
 
