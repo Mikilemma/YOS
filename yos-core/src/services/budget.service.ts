@@ -8,8 +8,9 @@ export interface BudgetVarianceSummary {
   totalApprovedBudget: number;
   totalActualCost: number;
   budgetUtilizationPct: number | null;
-  // These measures need a cost-loaded WBS and an approved time-phased baseline.
-  // The current schema has neither, so return null instead of plausible-looking estimates.
+  costVariance: number;
+  estimatedCostAtCompletion: number | null;
+  costPerProductionUnit: number | null;
   earnedValue: number | null;
   costPerformanceIndex: number | null;
   schedulePerformanceIndex: number | null;
@@ -54,7 +55,7 @@ export class BudgetService {
     const project = await prisma.project.findUnique({ where: { id: projectId } });
     if (!project) throw new Error('Project not found');
 
-    const [dbBudgets, dbExpenses, dbTransfers] = await Promise.all([
+    const [dbBudgets, dbExpenses, dbTransfers, wbsActivities, productionLogs] = await Promise.all([
       prisma.projectBudget.findMany({
         where: { projectId, status: { in: ['APPROVED', 'REVISED'] } },
       }),
@@ -62,6 +63,11 @@ export class BudgetService {
       prisma.equipmentCostTransfer.findMany({
         where: { projectId },
         orderBy: [{ weekNumber: 'asc' }, { equipmentId: 'asc' }],
+      }),
+      prisma.wbsActivity.findMany({ where: { projectId } }),
+      prisma.dailyProductionLog.findMany({
+        where: { dailyReport: { projectId, approvalStatus: 'APPROVED' } },
+        select: { quantityExecuted: true },
       }),
     ]);
 
@@ -101,6 +107,20 @@ export class BudgetService {
       };
     });
 
+    // EAC: based on average WBS progress
+    const avgProgress = wbsActivities.length > 0
+      ? wbsActivities.reduce((sum, a) => sum + a.progressPct, 0) / wbsActivities.length
+      : 0;
+    const estimatedCostAtCompletion = avgProgress > 0
+      ? Number((totalActual / (avgProgress / 100)).toFixed(2))
+      : null;
+
+    // Cost per production unit
+    const totalQty = productionLogs.reduce((sum, p) => sum + p.quantityExecuted, 0);
+    const costPerProductionUnit = totalQty > 0
+      ? Number((totalActual / totalQty).toFixed(2))
+      : null;
+
     return {
       projectId: project.id,
       projectCode: project.projectCode,
@@ -109,6 +129,9 @@ export class BudgetService {
       totalApprovedBudget: totalApproved,
       totalActualCost: totalActual,
       budgetUtilizationPct: totalApproved > 0 ? Number(((totalActual / totalApproved) * 100).toFixed(1)) : null,
+      costVariance: totalApproved - totalActual,
+      estimatedCostAtCompletion,
+      costPerProductionUnit,
       earnedValue: null,
       costPerformanceIndex: null,
       schedulePerformanceIndex: null,
@@ -130,5 +153,41 @@ export class BudgetService {
         mechAbsorbedDowntime: transfer.downtimeCostMech,
       })),
     };
+  }
+
+  static async getRevenueSummary() {
+    const currentYear = new Date().getFullYear();
+    const [targets, projects] = await Promise.all([
+      prisma.companyTarget.findMany({
+        where: { year: currentYear, metric: 'REVENUE' },
+      }),
+      prisma.project.findMany({
+        where: { status: { in: ['ACTIVE', 'COMPLETED'] } },
+        select: { contractAmount: true },
+      }),
+    ]);
+    const targetValue = targets.reduce((sum, t) => sum + t.targetValue, 0);
+    const achieved = projects.reduce((sum, p) => sum + p.contractAmount, 0);
+    return {
+      year: currentYear,
+      targetValue,
+      achieved,
+      achievementPct: targetValue > 0 ? Number(((achieved / targetValue) * 100).toFixed(1)) : null,
+    };
+  }
+
+  static async getDepartmentBudgets(departmentId: string) {
+    return prisma.departmentBudget.findMany({
+      where: { departmentId },
+      orderBy: [{ year: 'desc' }, { category: 'asc' }],
+    });
+  }
+
+  static async upsertDepartmentBudget(departmentId: string, year: number, category: string, approvedAmount: number) {
+    return prisma.departmentBudget.upsert({
+      where: { departmentId_year_category: { departmentId, year, category } },
+      update: { approvedAmount },
+      create: { departmentId, year, category, approvedAmount },
+    });
   }
 }

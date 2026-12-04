@@ -26,18 +26,20 @@ model Role {
 }
 
 model Department {
-  id             String          @id @default(uuid())
-  code           String          @unique // CIVIL_OPS, MECH_OPS, DESIGN, ESTIMATION, FINANCE, HR
-  name           String
-  nameAm         String? // Amharic display name
-  wing           String // CIVIL, MECH, CENTRAL
-  users          User[]
-  requests       Request[]
-  approvalRoutes ApprovalRoute[]
-  createdAt      DateTime        @default(now())
+  id              String           @id @default(uuid())
+  code            String           @unique // CIVIL_OPS, MECH_OPS, DESIGN, ESTIMATION, FINANCE, HR
+  name            String
+  nameAm          String? // Amharic display name
+  wing            String // CIVIL, MECH, CENTRAL
+  users           User[]
+  requests        Request[]
+  approvalRoutes  ApprovalRoute[]
+  departmentBudgets DepartmentBudget[]
+  createdAt       DateTime         @default(now())
 }
 
 model User {
+  mechanicalReports MechanicalReport[]
   id                        String                  @id @default(uuid())
   username                  String                  @unique
   email                     String                  @unique
@@ -47,11 +49,13 @@ model User {
   fullNameAm                String? // Amharic display name
   profileImageUrl           String?
   phone                     String?
+  isIncentiveEligible       Boolean                 @default(true)
   roleId                    String
   role                      Role                    @relation(fields: [roleId], references: [id])
   departmentId              String
   department                Department              @relation(fields: [departmentId], references: [id])
   isActive                  Boolean                 @default(true)
+  equipmentDuties           EquipmentAllocation[]
   assignments               ProjectAssignment[]
   dailyReports              DailyReport[]           @relation("ReportAuthor")
   dailyEmployeeLogs         DailyEmployeeLog[]      @relation("DailyEmployee")
@@ -110,6 +114,7 @@ model AuditLog {
 // ------------------------------------------------------------
 
 model Project {
+  mechanicalReports MechanicalReport[]
   id                 String                  @id @default(uuid())
   projectCode        String                  @unique // e.g. YAF-2026-004
   projectName        String
@@ -121,6 +126,7 @@ model Project {
   startDate          DateTime
   endDate            DateTime
   status             String                  @default("ACTIVE") // DRAFT, ACTIVE, SUSPENDED, COMPLETED
+  category           String                  @default("FOUNDATION") // FOUNDATION, SHORING, SOIL_NAILING, MICRO_PILING, GENERAL
   assignments        ProjectAssignment[]
   dailyReports       DailyReport[]
   wbsActivities      WbsActivity[]
@@ -139,7 +145,16 @@ model Project {
   updatedAt          DateTime                @updatedAt
 }
 
+model ReportSubmissionReceipt {
+  clientSubmissionId String @id
+  reportId String
+  report DailyReport @relation(fields:[reportId], references:[id], onDelete:Cascade)
+  authorId String
+  projectId String
+}
+
 model DailyReport {
+  submissionReceipts ReportSubmissionReceipt[]
   id                 String                  @id @default(uuid())
   projectId          String
   project            Project                 @relation(fields: [projectId], references: [id])
@@ -238,6 +253,7 @@ model DailyProductionLog {
   dailyReport      DailyReport            @relation(fields: [dailyReportId], references: [id], onDelete: Cascade)
   activityName     String // Piling Dia 600mm, Ground Anchoring, Shotcrete, Grouting, Soil Nailing
   soilCondition    String // SOIL_WEATHERED_ROCK, HARD_ROCK, DTH_ROCK, FLIGHT_AUGER
+  plannedQuantity  Float                  @default(0.0)
   quantityExecuted Float
   unit             String // ml, m2, m3, kg, No.
   remarks          String?
@@ -252,6 +268,7 @@ model DailyMaterialLog {
   receivedQty   Float       @default(0.0)
   consumedQty   Float       @default(0.0)
   balanceQty    Float       @default(0.0)
+  wastageQty    Float       @default(0.0)
   unit          String // kg, m3, liters, pcs, pkt, btl
 }
 
@@ -272,6 +289,7 @@ model DailyHseLog {
   incidentsAccidents String?
   qualityChecks      String?
   nonConformities    String?
+  correctiveActions  String?
 }
 
 // ------------------------------------------------------------
@@ -300,6 +318,7 @@ model DiaryCatalogRequest {
 }
 
 model EquipmentMaster {
+  mechanicalReports MechanicalReport[]
   id                    String                 @id @default(uuid())
   assetCode             String                 @unique // RIG-01, RIG-02, CRANE-01
   modelName             String // XCMG XR200, MDL-135D, etc.
@@ -344,7 +363,42 @@ model ProjectTurnoverRate {
   @@index([projectId, category])
 }
 
+model MechanicalReport {
+  id String @id @default(uuid())
+  projectId String
+  project Project @relation(fields:[projectId],references:[id])
+  equipmentId String
+  equipment EquipmentMaster @relation(fields:[equipmentId],references:[id])
+  authorId String
+  author User @relation(fields:[authorId],references:[id])
+  routeId String
+  route ApprovalRoute @relation(fields:[routeId],references:[id])
+  reportDate DateTime
+  operatingHours Float
+  idleHours Float
+  downtimeHours Float
+  observations String
+  currentStep Int
+  status String @default("SUBMITTED")
+  history MechanicalReportAction[]
+  createdAt DateTime @default(now())
+  @@index([projectId,reportDate])
+}
+model MechanicalReportAction {
+  id String @id @default(uuid())
+  reportId String
+  report MechanicalReport @relation(fields:[reportId],references:[id],onDelete:Cascade)
+  actorId String
+  stepNo Int
+  action String
+  remarks String?
+  createdAt DateTime @default(now())
+  @@unique([reportId,stepNo])
+}
+
 model EquipmentAllocation {
+  operatorId  String?
+  operator    User? @relation(fields: [operatorId], references: [id])
   id          String          @id @default(uuid())
   equipmentId String
   equipment   EquipmentMaster @relation(fields: [equipmentId], references: [id])
@@ -359,17 +413,21 @@ model EquipmentAllocation {
 // ------------------------------------------------------------
 
 model WbsActivity {
-  id          String   @id @default(uuid())
-  projectId   String
-  project     Project  @relation(fields: [projectId], references: [id])
-  code        String // WBS-01, WBS-02
-  name        String
-  category    String // PILING, ANCHORING, SHOTCRETE, GROUTING, GENERAL
-  unit        String
-  plannedQty  Float
-  startDate   DateTime
-  endDate     DateTime
-  progressPct Float    @default(0.0)
+  id               String   @id @default(uuid())
+  projectId        String
+  project          Project  @relation(fields: [projectId], references: [id])
+  code             String // WBS-01, WBS-02
+  name             String
+  category         String // PILING, ANCHORING, SHOTCRETE, GROUTING, GENERAL
+  unit             String
+  plannedQty       Float
+  dailyTargetQty   Float    @default(0.0)
+  weeklyTargetQty  Float    @default(0.0)
+  requiredManpower String? // JSON: [{trade, count}]
+  requiredMaterials String? // JSON: [{name, qty, unit}]
+  startDate        DateTime
+  endDate          DateTime
+  progressPct      Float    @default(0.0)
 }
 
 model Milestone {
@@ -414,6 +472,8 @@ model ActualExpense {
 }
 
 model EquipmentCostTransfer {
+  sourceReportId    String?
+  @@index([sourceReportId])
   id                String   @id @default(uuid())
   projectId         String
   project           Project  @relation(fields: [projectId], references: [id])
@@ -434,26 +494,55 @@ model EquipmentCostTransfer {
 // ------------------------------------------------------------
 
 model Request {
-  id                String             @id @default(uuid())
-  referenceNo       String             @unique // REQ-2026-0001
+  id                String              @id @default(uuid())
+  referenceNo       String              @unique // REQ-2026-0001
   projectId         String?
-  project           Project?           @relation(fields: [projectId], references: [id])
+  project           Project?            @relation(fields: [projectId], references: [id])
   departmentId      String
-  department        Department         @relation(fields: [departmentId], references: [id])
-  category          String // MATERIAL, MANPOWER, EQUIPMENT, FUEL, SPARE_PARTS, PAYMENT, WORKSHOP
-  estimatedAmount   Float              @default(0.0)
+  department        Department          @relation(fields: [departmentId], references: [id])
+  category          String // MATERIAL, MANPOWER, EQUIPMENT, FUEL, SPARE_PARTS, PAYMENT, WORKSHOP, ADMINISTRATIVE, EQUIPMENT_MOBILIZATION, EQUIPMENT_PROCUREMENT, WORKSHOP_MATERIAL
+  estimatedAmount   Float               @default(0.0)
   justification     String
   requestedById     String
-  requestedBy       User               @relation("RequestAuthor", fields: [requestedById], references: [id])
-  currentStatus     String             @default("SUBMITTED") // DRAFT, SUBMITTED, UNDER_REVIEW, APPROVED, REJECTED, CLOSED
-  currentTierLevel  Int                @default(1)
-  isUrgent          Boolean            @default(false)
+  requestedBy       User                @relation("RequestAuthor", fields: [requestedById], references: [id])
+  currentStatus     String              @default("SUBMITTED") // DRAFT, SUBMITTED, UNDER_REVIEW, APPROVED, REJECTED, CLOSED, PROCESSING, COMPLETED, RETURNED
+  currentTierLevel  Int                 @default(1)
+  isUrgent          Boolean             @default(false)
   requiredDate      DateTime?
   items             RequestItem[]
   approvalHistory   ApprovalHistory[]
   approvalInstances ApprovalInstance[]
-  createdAt         DateTime           @default(now())
-  updatedAt         DateTime           @updatedAt
+  attachments       RequestAttachment[]
+  createdAt         DateTime            @default(now())
+  updatedAt         DateTime            @updatedAt
+}
+
+model RequestAttachment {
+  id           String   @id @default(uuid())
+  requestId    String
+  request      Request  @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  fileName     String
+  mimeType     String
+  storagePath  String   @unique
+  byteSize     Int
+  uploadedById String
+  createdAt    DateTime @default(now())
+
+  @@index([requestId])
+}
+
+model DepartmentBudget {
+  id             String     @id @default(uuid())
+  departmentId   String
+  department     Department @relation(fields: [departmentId], references: [id])
+  year           Int
+  category       String
+  approvedAmount Float      @default(0.0)
+  actualAmount   Float      @default(0.0)
+  createdAt      DateTime   @default(now())
+  updatedAt      DateTime   @updatedAt
+
+  @@unique([departmentId, year, category])
 }
 
 model RequestItem {
@@ -525,6 +614,7 @@ model EmployeeIncentive {
   periodYear             Int // 2026
   directAmount           Float                   @default(0.0)
   appraisalScorePercent  Float                   @default(0.0)
+  performanceBreakdown   String? // JSON: {productivity,schedule,quality,hse,equipmentCare,attendance}
   appraisalRecorded      Boolean                 @default(false)
   appraisalAmount        Float                   @default(0.0)
   isSpecialTaskforce     Boolean                 @default(false)
@@ -758,6 +848,7 @@ model Delegation {
 
 // Approval routing (versioned) — additive to existing Request.approvalHistory
 model ApprovalRoute {
+  mechanicalReports MechanicalReport[]
   id           String              @id @default(uuid())
   code         String              @unique
   category     String
@@ -795,6 +886,9 @@ model ApprovalRouteStep {
 }
 
 model ApprovalInstance {
+  actionVersion       Int @default(0)
+  stepStartedAt       DateTime?
+  escalatedAt         DateTime?
   id                  String               @id @default(uuid())
   requestId           String?
   request             Request?             @relation(fields: [requestId], references: [id], onDelete: Cascade)
@@ -858,6 +952,10 @@ model BudgetLine {
 }
 
 model BudgetRevision {
+  requestId String?
+  newAmount Float?
+  previousAmount Float?
+  @@index([requestId])
   id            String        @id @default(uuid())
   budgetId      String
   budget        ProjectBudget @relation(fields: [budgetId], references: [id])
@@ -869,6 +967,17 @@ model BudgetRevision {
   approvedById  String?
   approvedBy    User?         @relation("BudgetRevisionApprovedBy", fields: [approvedById], references: [id])
   createdAt     DateTime      @default(now())
+}
+
+model RecognizedRevenue {
+  id           String @id @default(uuid())
+  reference    String @unique
+  postingDate  DateTime
+  wing         String
+  amountCents  BigInt
+  postedById   String
+  createdAt    DateTime @default(now())
+  @@index([postingDate])
 }
 
 model CompanyTarget {

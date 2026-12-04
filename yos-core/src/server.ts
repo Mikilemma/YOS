@@ -1,5 +1,7 @@
 import express, { Request, Response } from 'express';
 import { Prisma } from '@prisma/client';
+import {z} from 'zod';
+import {randomUUID} from 'crypto';
 import cors from 'cors';
 import { existsSync } from 'fs';
 import path from 'path';
@@ -24,6 +26,7 @@ import {
 } from './services/turnover.service';
 import { RequestService } from './services/request.service';
 import { IncentiveWorkflowService } from './services/incentive-workflow.service';
+import { approvedDiarySummary, reportingPeriod } from './services/report-summary.service';
 import { PlanningService } from './services/planning.service';
 import { BudgetService } from './services/budget.service';
 import { ExportService } from './services/export.service';
@@ -45,9 +48,19 @@ import {
 
 import { diaryCatalog } from './diary-catalog';
 
+import { printRoutes } from './print';
+import { escalateOverdueRequests } from './services/escalation.service';
+import {incentiveAdjustments} from './incentive-adjustments';
+import {mechanicalReports} from './mechanical-reports';
+import {dashboard} from './dashboard';
+import {budgetControls} from './budget-controls';
+import {requestRecords} from './request-records';
+import { fleetPlanning } from './fleet-planning';
+import { revenue } from './revenue';
 const app = express();
 app.use(cors());
 app.use(express.json({ limit: '20mb' }));
+app.use('/media/requests',(_req,res)=>{res.sendStatus(404)});
 app.use('/media', express.static(path.resolve(process.cwd(), 'uploads'), {
   dotfiles: 'deny',
   index: false,
@@ -58,6 +71,15 @@ app.use('/media', express.static(path.resolve(process.cwd(), 'uploads'), {
 }));
 
 app.use('/api/projects/:projectId/diary-catalog', diaryCatalog);
+
+app.use('/api/incentives',incentiveAdjustments);
+app.use('/api/dashboard',dashboard);
+app.use('/api/budget',budgetControls);
+app.use('/api/requests',requestRecords);
+app.use('/api/export', printRoutes);
+app.use('/api/company-targets', revenue);
+app.use('/api/mechanical-reports',mechanicalReports);
+app.use('/api/fleet', fleetPlanning);
 
 // Health Check
 app.get('/api/health', (req: Request, res: Response) => {
@@ -284,6 +306,20 @@ app.get('/api/projects/:id', optionalAuth, requirePermission('module.civil.view'
 // MODULE 01: DAILY SITE REPORTING & OFFLINE SYNC ROUTES
 // ---------------------------------------------------------------------
 
+app.get(['/api/reports/daily/summary', '/api/reports/daily/delays'], optionalAuth, requireAnyScopePermission('module.daily_report.view'), async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const projectId = req.query.projectId;
+    if (typeof projectId !== 'string' || !projectId) { res.status(400).json({ error: 'Select a project.' }); return; }
+    const role = await prisma.role.findUniqueOrThrow({ where: { roleName: req.user!.roleName } });
+    const scope = await PermissionService.dailyReportScopeFilter(req.user!.id, role.id);
+    if (!scope) { res.status(403).json({ error: 'Daily-report permission required.' }); return; }
+    const delaysOnly = req.path.endsWith('/delays');
+    const range = delaysOnly && !req.query.date ? undefined : reportingPeriod(String(req.query.period || 'weekly'), String(req.query.date || ''));
+    const summary = await approvedDiarySummary(projectId, scope, range);
+    res.json(delaysOnly ? { delays: summary.delays } : summary);
+  } catch (err: any) { res.status(400).json({ error: err.message }); }
+});
+
 app.get(
   '/api/reports/daily/recent',
   optionalAuth,
@@ -466,6 +502,11 @@ app.post(
   async (req: AuthenticatedRequest, res: Response) => {
   try {
     const userId = req.user!.id;
+    if(req.body.clientSubmissionId !== undefined){
+      if(typeof req.body.clientSubmissionId!=='string' || !/^[a-zA-Z0-9-]{8,100}$/.test(req.body.clientSubmissionId)){res.status(400).json({error:'Invalid submission reference.'});return;}
+      const prior=await prisma.reportSubmissionReceipt.findUnique({where:{clientSubmissionId:req.body.clientSubmissionId}});
+      if(prior){if(prior.authorId!==userId||prior.projectId!==req.body.projectId){res.status(409).json({error:'Submission reference conflict.'});return;}res.json({report:{id:prior.reportId}});return;}
+    }
     const report = await ReportingService.submitDailyReport(req.body, userId);
     res.status(201).json({ report });
   } catch (err: any) {
@@ -700,6 +741,15 @@ app.put('/api/turnover/:projectId/expenses', optionalAuth, requirePermission('mo
 // MODULE 02: PLANNING & S-CURVES
 // ---------------------------------------------------------------------
 
+app.post('/api/planning/:projectId/wbs', optionalAuth, requirePermission('module.planning.create', {scopeValueFrom:'params',scopeValueParam:'projectId',action:'C'}), async(req,res)=>{
+  try {res.status(201).json({activity:await PlanningService.saveActivity(req.params.projectId,req.body)});}
+  catch(e:any){res.status(400).json({error:e.message});}
+});
+app.put('/api/planning/:projectId/wbs/:id', optionalAuth, requirePermission('module.planning.update', {scopeValueFrom:'params',scopeValueParam:'projectId',action:'U'}), async(req,res)=>{
+  try {res.json({activity:await PlanningService.saveActivity(req.params.projectId,req.body,req.params.id)});}
+  catch(e:any){res.status(400).json({error:e.message});}
+});
+
 app.get('/api/planning/:projectId/wbs', optionalAuth, requirePermission('module.planning.view', {
   scopeValueFrom: 'params', scopeValueParam: 'projectId',
 }), async (req: Request, res: Response) => {
@@ -741,16 +791,16 @@ app.get('/api/budget/:projectId', optionalAuth, requirePermission('module.budget
 // MODULE 04: REQUESTS & APPROVALS
 // ---------------------------------------------------------------------
 
-app.get('/api/requests', optionalAuth, requirePermission('module.approvals.view'), async (req: AuthenticatedRequest, res: Response) => {
+app.get('/api/requests', optionalAuth, requireAnyScopePermission('module.approvals.view'), async (req: AuthenticatedRequest, res: Response) => {
   try {
-    const requests = await RequestService.listRequests(req.user?.id, req.user?.hierarchyLevel);
+    const requests = await RequestService.listRequests(req.user!.id);
     res.json({ requests });
   } catch (err: any) {
     res.status(500).json({ error: err.message });
   }
 });
 
-app.post('/api/requests', optionalAuth, requirePermission('module.approvals.create', { action: 'C' }), async (req: AuthenticatedRequest, res: Response) => {
+app.post('/api/requests', optionalAuth, requireAnyScopePermission('module.approvals.create'), async (req: AuthenticatedRequest, res: Response) => {
   try {
     const userId = req.user!.id;
     const request = await RequestService.createRequest(req.body, userId);
@@ -762,8 +812,7 @@ app.post('/api/requests', optionalAuth, requirePermission('module.approvals.crea
 
 app.patch(
   '/api/requests/:id/action',
-  optionalAuth,
-  requirePermission('module.approvals.approve', { action: 'A' }),
+  authenticateToken,
   async (req: AuthenticatedRequest, res: Response) => {
     try {
       const { action, remarks } = req.body;
@@ -784,6 +833,8 @@ app.patch(
 // ---------------------------------------------------------------------
 // MODULE 05: EMPLOYEE INCENTIVES
 // ---------------------------------------------------------------------
+
+app.get('/api/incentives/mine', authenticateToken, async(req:AuthenticatedRequest,res,next)=>{try{res.json({statements:await IncentiveWorkflowService.listStatementsForUser(req.user!.id,true)})}catch(e){next(e)}});
 
 app.get('/api/incentives', optionalAuth, requireAnyScopePermission('module.incentives.view'), async (req: AuthenticatedRequest, res: Response) => {
   try {
@@ -821,13 +872,13 @@ app.patch(
   requireAnyScopePermission('module.incentives.view'),
   async (req: AuthenticatedRequest, res: Response) => {
     try {
-      const { action, remarks, appraisalScorePercent } = req.body;
+      const { action, remarks, performanceBreakdown } = req.body;
       const statement = await IncentiveWorkflowService.actOnStatement(
         req.params.id,
         req.user!.id,
         action,
         remarks,
-        appraisalScorePercent
+        performanceBreakdown
       );
       res.json({ statement });
     } catch (err: any) {
@@ -1452,31 +1503,20 @@ app.get('/api/approvals/routes', optionalAuth, requirePermission('module.approva
 
 app.post('/api/approvals/routes', optionalAuth, requirePermission('module.approvals.configure', { scopeType: 'COMPANY', action: 'X' }), async (req: Request, res: Response) => {
   try {
-    const { code, category, departmentId, wing, minAmount, maxAmount, priority, steps } =
-      req.body;
-    const route = await prisma.approvalRoute.create({
-      data: {
-        code,
-        category,
-        departmentId,
-        wing,
-        minAmount: minAmount ?? 0,
-        maxAmount,
-        priority: priority ?? 0,
-        steps: steps
-          ? {
-              create: steps.map((s: any, i: number) => ({
-                stepNo: i + 1,
-                mode: s.mode || 'SEQUENTIAL',
-                approverRoleId: s.approverRoleId,
-                approvalLimit: s.approvalLimit,
-                slaHours: s.slaHours,
-                onTimeout: s.onTimeout || 'ESCALATE',
-              })),
-            }
-          : undefined,
-      },
-      include: { steps: true },
+    const input=z.object({
+      code:z.string().trim().min(1).optional(),category:z.enum(['MATERIAL','MANPOWER','EQUIPMENT','FUEL','SPARE_PARTS','PAYMENT','WORKSHOP','ADMINISTRATIVE','EQUIPMENT_MOBILIZATION','EQUIPMENT_PROCUREMENT','WORKSHOP_MATERIAL','BUDGET_REVISION','MECHANICAL_REPORT']),
+      projectId:z.string().min(1).nullish(),departmentId:z.string().min(1).nullish(),wing:z.string().min(1).nullish(),
+      minAmount:z.number().nonnegative().default(0),maxAmount:z.number().finite().nonnegative(),priority:z.number().int().default(0),
+      steps:z.array(z.object({approverRoleId:z.string().min(1),mode:z.enum(['SEQUENTIAL','PARALLEL']).default('SEQUENTIAL'),approvalLimit:z.number().nonnegative().nullish(),slaHours:z.number().int().positive().nullish(),onTimeout:z.enum(['ESCALATE','NOTIFY']).default('ESCALATE')})).min(1),
+    }).safeParse(req.body);
+    if(!input.success){res.status(400).json({error:'Check the category, amount range and approval steps.'});return;}
+    const {steps,code,...fields}=input.data;
+    if(fields.minAmount>fields.maxAmount || steps.at(-1)?.mode==='PARALLEL' || (fields.category==='MECHANICAL_REPORT' && steps.some(s=>s.mode==='PARALLEL'))){res.status(400).json({error:'Check the amount range and configure a sequential final approver. Mechanical reports use sequential approval.'});return;}
+    const route=await prisma.$transaction(async tx=>{
+      const scope={category:fields.category,projectId:fields.projectId ?? null,departmentId:fields.departmentId ?? null,wing:fields.wing ?? null,minAmount:fields.minAmount,maxAmount:fields.maxAmount,priority:fields.priority};
+      const last=await tx.approvalRoute.findFirst({where:scope,orderBy:{version:'desc'}});
+      await tx.approvalRoute.updateMany({where:{...scope,active:true},data:{active:false}});
+      return tx.approvalRoute.create({data:{...scope,code:code || fields.category+'-'+randomUUID(),version:(last?.version ?? 0)+1,steps:{create:steps.map((s,i)=>({...s,stepNo:i+1}))}},include:{steps:true}});
     });
     res.status(201).json({ route });
   } catch (err: any) {
@@ -1487,17 +1527,7 @@ app.post('/api/approvals/routes', optionalAuth, requirePermission('module.approv
 // Approval instance for a request (additive to Request.approvalHistory)
 app.post('/api/approvals/instances', optionalAuth, requirePermission('module.approvals.create', { action: 'C' }), async (req: AuthenticatedRequest, res: Response) => {
   try {
-    const { requestId, routeId } = req.body;
-    const instance = await prisma.approvalInstance.create({
-      data: {
-        requestId,
-        routeId,
-        routeVersion: 1,
-        status: 'SUBMITTED',
-        currentStep: 1,
-      },
-    });
-    res.status(201).json({ instance });
+    res.status(409).json({error:'An approval instance is assigned when the requisition is submitted.'});
   } catch (err: any) {
     res.status(500).json({ error: err.message });
   }
@@ -1751,6 +1781,10 @@ app.patch(
   }
 );
 
+app.get('/api/delegations',authenticateToken,requirePermission('module.users.configure',{scopeType:'COMPANY',action:'X'}),async(_req,res,next)=>{
+  try{res.json({delegations:await prisma.delegation.findMany({where:{endsAt:{gte:new Date()}},include:{fromUser:{select:{fullName:true}},toUser:{select:{fullName:true}}},orderBy:{startsAt:'asc'}})})}catch(e){next(e)}
+});
+
 // Delegations (§4.8)
 app.post('/api/delegations', optionalAuth, requirePermission('module.users.configure', { scopeType: 'COMPANY', action: 'X' }), async (req: AuthenticatedRequest, res: Response) => {
   try {
@@ -1764,6 +1798,302 @@ app.post('/api/delegations', optionalAuth, requirePermission('module.users.confi
       approvedById: req.user!.id,
     });
     res.status(201).json({ delegation });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ---------------------------------------------------------------------
+// NEW TOR GAP ENDPOINTS
+// ---------------------------------------------------------------------
+
+// Revenue summary
+app.get('/api/company-targets/summary', optionalAuth, requirePermission('module.budget.view'), async (_req: Request, res: Response) => {
+  try {
+    const summary = await BudgetService.getRevenueSummary();
+    res.json({ summary });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Department budgets
+app.get('/api/budget/department/:departmentId', optionalAuth, requirePermission('module.budget.view'), async (req: Request, res: Response) => {
+  try {
+    const budgets = await BudgetService.getDepartmentBudgets(req.params.departmentId);
+    res.json({ budgets });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/budget/department/:departmentId', optionalAuth, requirePermission('module.budget.create', { action: 'C' }), async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const { year, category, approvedAmount } = req.body;
+    const budget = await BudgetService.upsertDepartmentBudget(req.params.departmentId, year, category, approvedAmount);
+    res.status(201).json({ budget });
+  } catch (err: any) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+// Report summary (weekly/monthly aggregation)
+app.get('/api/reports/daily/summary', optionalAuth, requireAnyScopePermission('module.daily_report.view'), async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const projectId = typeof req.query.projectId === 'string' ? req.query.projectId : '';
+    const period = typeof req.query.period === 'string' ? req.query.period : 'weekly';
+    const date = typeof req.query.date === 'string' ? req.query.date : new Date().toISOString().slice(0, 10);
+    if (!projectId) { res.status(400).json({ error: 'projectId is required' }); return; }
+    const anchor = new Date(date);
+    let startDate: Date, endDate: Date;
+    if (period === 'monthly') {
+      startDate = new Date(anchor.getFullYear(), anchor.getMonth(), 1);
+      endDate = new Date(anchor.getFullYear(), anchor.getMonth() + 1, 0);
+    } else {
+      const day = anchor.getDay();
+      startDate = new Date(anchor); startDate.setDate(anchor.getDate() - day);
+      endDate = new Date(startDate); endDate.setDate(startDate.getDate() + 6);
+    }
+    const reports = await prisma.dailyReport.findMany({
+      where: { projectId, approvalStatus: 'APPROVED', reportDate: { gte: startDate, lte: endDate } },
+      include: { productionLogs: true, manpowerLogs: true, equipmentLogs: true, materialLogs: true },
+    });
+    const production: Record<string, { planned: number; actual: number; unit: string }> = {};
+    let totalManHours = 0;
+    let totalEquipmentHours = 0;
+    const materials: Record<string, { received: number; consumed: number; wastage: number; unit: string }> = {};
+    for (const r of reports) {
+      for (const p of r.productionLogs) {
+        if (!production[p.activityName]) production[p.activityName] = { planned: 0, actual: 0, unit: p.unit };
+        production[p.activityName].planned += (p as any).plannedQuantity ?? 0;
+        production[p.activityName].actual += p.quantityExecuted;
+      }
+      for (const m of r.manpowerLogs) totalManHours += m.totalManHours;
+      for (const e of r.equipmentLogs) totalEquipmentHours += e.workingHours;
+      for (const mat of r.materialLogs) {
+        if (!materials[mat.materialName]) materials[mat.materialName] = { received: 0, consumed: 0, wastage: 0, unit: mat.unit };
+        materials[mat.materialName].received += mat.receivedQty;
+        materials[mat.materialName].consumed += mat.consumedQty;
+        materials[mat.materialName].wastage += (mat as any).wastageQty ?? 0;
+      }
+    }
+    res.json({ period, startDate, endDate, reportCount: reports.length, production, totalManHours, totalEquipmentHours, materials });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Project delay report
+app.get('/api/reports/daily/delays', optionalAuth, requireAnyScopePermission('module.daily_report.view'), async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const projectId = typeof req.query.projectId === 'string' ? req.query.projectId : '';
+    if (!projectId) { res.status(400).json({ error: 'projectId is required' }); return; }
+    const reports = await prisma.dailyReport.findMany({
+      where: { projectId, approvalStatus: 'APPROVED' },
+      include: { productionLogs: true },
+      orderBy: { reportDate: 'asc' },
+    });
+    const delays = reports
+      .map((r) => ({
+        date: r.reportDate.toISOString().slice(0, 10),
+        logs: r.productionLogs
+          .filter((p) => (p as any).plannedQuantity > 0 && p.quantityExecuted < (p as any).plannedQuantity)
+          .map((p) => ({ activity: p.activityName, planned: (p as any).plannedQuantity, actual: p.quantityExecuted, unit: p.unit })),
+      }))
+      .filter((r) => r.logs.length > 0);
+    res.json({ delays });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Equipment availability calendar
+app.get('/api/fleet/availability', optionalAuth, requirePermission('module.fleet.view'), async (req: Request, res: Response) => {
+  try {
+    const startDate = typeof req.query.startDate === 'string' ? new Date(req.query.startDate) : new Date();
+    const endDate = typeof req.query.endDate === 'string' ? new Date(req.query.endDate) : new Date(Date.now() + 30 * 86400000);
+    const [fleet, allocations] = await Promise.all([
+      prisma.equipmentMaster.findMany({ orderBy: { assetCode: 'asc' } }),
+      prisma.equipmentAllocation.findMany({
+        where: { OR: [{ endDate: null }, { endDate: { gte: startDate } }], startDate: { lte: endDate } },
+      }),
+    ]);
+    const result = fleet.map((eq) => ({
+      ...eq,
+      allocations: allocations.filter((a) => a.equipmentId === eq.id),
+    }));
+    res.json({ availability: result, startDate, endDate });
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Request attachments
+app.post('/api/requests/:id/attachments', optionalAuth, requireAnyScopePermission('module.approvals.create'), async (req: AuthenticatedRequest, res: Response) => {
+  let stored: Awaited<ReturnType<typeof storeIncomingMedia>> | undefined;
+  try {
+    const request = await prisma.request.findUnique({ where: { id: req.params.id }, select: { id: true } });
+    if (!request) { res.status(404).json({ error: 'Request not found' }); return; }
+    const name = typeof req.query.fileName === 'string' ? req.query.fileName : '';
+    if (!name) { res.status(400).json({ error: 'A file name is required' }); return; }
+    stored = await storeIncomingMedia(req, name, 'requests');
+    const attachment = await prisma.requestAttachment.create({
+      data: { requestId: request.id, fileName: stored.fileName, mimeType: stored.mimeType, storagePath: stored.storagePath, byteSize: stored.byteSize, uploadedById: req.user!.id },
+    });
+    res.status(201).json({ attachment: { ...attachment, url: stored.url } });
+  } catch (err: any) {
+    if (stored) await removeStoredMedia(stored.storagePath);
+    res.status(400).json({ error: err.message });
+  }
+});
+
+// Request status transitions
+app.patch('/api/requests/:id/status', optionalAuth, requirePermission('module.approvals.approve', { action: 'A' }), async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const allowed = ['PROCESSING', 'COMPLETED', 'CLOSED', 'RETURNED'];
+    const { status } = req.body;
+    if (!allowed.includes(status)) { res.status(400).json({ error: `Status must be one of: ${allowed.join(', ')}` }); return; }
+    const updated = await prisma.request.update({ where: { id: req.params.id }, data: { currentStatus: status, updatedAt: new Date() } });
+    res.json({ request: updated });
+  } catch (err: any) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+// Daily report PDF export
+app.get('/api/export/reports/:id/pdf', optionalAuth, requireAnyScopePermission('module.daily_report.view'), async (req: Request, res: Response) => {
+  try {
+    const report = await prisma.dailyReport.findUnique({
+      where: { id: req.params.id },
+      include: {
+        project: true,
+        preparedBy: { select: { fullName: true } },
+        manpowerLogs: true,
+        equipmentLogs: { include: { equipment: true } },
+        productionLogs: true,
+        materialLogs: true,
+        constraints: true,
+        hseLogs: true,
+      },
+    });
+    if (!report) { res.status(404).json({ error: 'Report not found' }); return; }
+    const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Daily Report</title>
+<style>body{font-family:Arial,sans-serif;font-size:12px;margin:20px}h1{font-size:16px}h2{font-size:13px;border-bottom:1px solid #ccc;margin-top:16px}table{width:100%;border-collapse:collapse;margin-top:8px}th,td{border:1px solid #ccc;padding:4px 8px;text-align:left}th{background:#f0f0f0}@media print{body{margin:0}}</style>
+</head><body>
+<h1>YAFRA Engineering Solutions — Daily Site Report</h1>
+<p><b>Project:</b> ${report.project.projectName} (${report.project.projectCode})</p>
+<p><b>Date:</b> ${report.reportDate.toISOString().slice(0,10)} | <b>Prepared by:</b> ${report.preparedBy.fullName} | <b>Status:</b> ${report.approvalStatus}</p>
+<p><b>Weather:</b> ${report.weather} | <b>Working Hours:</b> ${report.workingHours}</p>
+<h2>Production</h2><table><tr><th>Activity</th><th>Planned</th><th>Actual</th><th>Unit</th><th>Remarks</th></tr>
+${report.productionLogs.map((p) => `<tr><td>${p.activityName}</td><td>${(p as any).plannedQuantity ?? 0}</td><td>${p.quantityExecuted}</td><td>${p.unit}</td><td>${p.remarks ?? ''}</td></tr>`).join('')}
+</table>
+<h2>Manpower</h2><table><tr><th>Trade</th><th>Count</th><th>Normal Hrs</th><th>OT Hrs</th></tr>
+${report.manpowerLogs.map((m) => `<tr><td>${m.tradeName}</td><td>${m.headcount}</td><td>${m.normalHours}</td><td>${m.otHours}</td></tr>`).join('')}
+</table>
+<h2>Equipment</h2><table><tr><th>Asset</th><th>Working Hrs</th><th>Idle Hrs</th><th>Downtime Hrs</th><th>Reason</th></tr>
+${report.equipmentLogs.map((e) => `<tr><td>${e.equipment.assetCode}</td><td>${e.workingHours}</td><td>${e.idleHours}</td><td>${e.downtimeHours}</td><td>${e.downtimeReason ?? ''}</td></tr>`).join('')}
+</table>
+<h2>Materials</h2><table><tr><th>Material</th><th>Received</th><th>Consumed</th><th>Balance</th><th>Wastage</th><th>Unit</th></tr>
+${report.materialLogs.map((m) => `<tr><td>${m.materialName}</td><td>${m.receivedQty}</td><td>${m.consumedQty}</td><td>${m.balanceQty}</td><td>${(m as any).wastageQty ?? 0}</td><td>${m.unit}</td></tr>`).join('')}
+</table>
+${report.constraints.length ? `<h2>Site Constraints</h2><table><tr><th>Issue</th><th>Action</th><th>Status</th></tr>${report.constraints.map((c) => `<tr><td>${c.issueDescription}</td><td>${c.actionTaken ?? ''}</td><td>${c.status}</td></tr>`).join('')}</table>` : ''}
+${report.hseLogs.length ? `<h2>HSE & Quality</h2><table><tr><th>Safety Observations</th><th>Incidents</th><th>Quality Checks</th><th>Non-Conformities</th><th>Corrective Actions</th></tr>${report.hseLogs.map((h) => `<tr><td>${h.safetyObservations ?? ''}</td><td>${h.incidentsAccidents ?? ''}</td><td>${h.qualityChecks ?? ''}</td><td>${h.nonConformities ?? ''}</td><td>${(h as any).correctiveActions ?? ''}</td></tr>`).join('')}</table>` : ''}
+<script>window.onload=function(){window.print();}</script></body></html>`;
+    res.setHeader('Content-Type', 'text/html');
+    res.send(html);
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Incentive statement PDF export
+app.get('/api/export/incentive/:id/pdf', optionalAuth, requireAnyScopePermission('module.incentives.view'), async (req: Request, res: Response) => {
+  try {
+    const stmt = await prisma.employeeIncentive.findUnique({
+      where: { id: req.params.id },
+      include: {
+        employee: { select: { fullName: true, employeeNo: true, role: { select: { roleName: true } } } },
+        items: true,
+        approvalInstances: {
+          orderBy: { createdAt: 'desc' }, take: 1,
+          include: { actions: { include: { approver: { select: { fullName: true } } }, orderBy: { actedAt: 'asc' } } },
+        },
+      },
+    });
+    if (!stmt) { res.status(404).json({ error: 'Statement not found' }); return; }
+    const breakdown = stmt.performanceBreakdown ? JSON.parse(stmt.performanceBreakdown) : null;
+    const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>Incentive Statement</title>
+<style>body{font-family:Arial,sans-serif;font-size:12px;margin:20px}h1{font-size:16px}h2{font-size:13px;border-bottom:1px solid #ccc;margin-top:16px}table{width:100%;border-collapse:collapse;margin-top:8px}th,td{border:1px solid #ccc;padding:4px 8px;text-align:left}th{background:#f0f0f0}.total{font-weight:bold;font-size:14px}@media print{body{margin:0}}</style>
+</head><body>
+<h1>YAFRA Engineering Solutions — Employee Incentive Statement</h1>
+<p><b>Employee:</b> ${stmt.employee.fullName} (${stmt.employee.employeeNo ?? 'N/A'}) | <b>Role:</b> ${stmt.employee.role.roleName}</p>
+<p><b>Period:</b> ${stmt.periodMonth}/${stmt.periodYear} | <b>Status:</b> ${stmt.status}</p>
+<h2>Activity Items</h2><table><tr><th>Activity</th><th>Qty</th><th>Rate (ETB)</th><th>Amount (ETB)</th></tr>
+${stmt.items.map((i) => `<tr><td>${i.activityType}${i.soilCondition ? ' / ' + i.soilCondition : ''}</td><td>${i.quantity} ${i.unitType}</td><td>${i.rateEtb.toFixed(2)}</td><td>${i.directAmount.toFixed(2)}</td></tr>`).join('')}
+</table>
+${breakdown ? `<h2>Performance Breakdown (Score: ${stmt.appraisalScorePercent.toFixed(1)}%)</h2><table><tr><th>Component</th><th>Score</th><th>Weight</th></tr><tr><td>Productivity</td><td>${breakdown.productivity}%</td><td>35%</td></tr><tr><td>Schedule</td><td>${breakdown.schedule}%</td><td>20%</td></tr><tr><td>Quality</td><td>${breakdown.quality}%</td><td>15%</td></tr><tr><td>HSE</td><td>${breakdown.hse}%</td><td>15%</td></tr><tr><td>Equipment Care</td><td>${breakdown.equipmentCare}%</td><td>10%</td></tr><tr><td>Attendance</td><td>${breakdown.attendance}%</td><td>5%</td></tr></table>` : ''}
+<h2>Summary</h2>
+<p>Direct Amount: ETB ${stmt.directAmount.toFixed(2)}</p>
+<p>Appraisal Amount: ETB ${stmt.appraisalAmount.toFixed(2)}</p>
+${stmt.isSpecialTaskforce ? `<p>Taskforce Multiplier: ${stmt.taskforceMultiplier}x</p>` : ''}
+<p class="total">Total Payable: ETB ${stmt.totalPayable.toFixed(2)}</p>
+${stmt.approvalInstances[0]?.actions.length ? `<h2>Approval Chain</h2><table><tr><th>Approver</th><th>Action</th><th>Date</th><th>Comment</th></tr>${stmt.approvalInstances[0].actions.map((a) => `<tr><td>${a.approver.fullName}</td><td>${a.action}</td><td>${a.actedAt.toISOString().slice(0,10)}</td><td>${a.comment ?? ''}</td></tr>`).join('')}</table>` : ''}
+<script>window.onload=function(){window.print();}</script></body></html>`;
+    res.setHeader('Content-Type', 'text/html');
+    res.send(html);
+  } catch (err: any) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Incentive disqualify
+app.patch('/api/incentives/:id/disqualify', optionalAuth, requirePermission('module.incentives.update', { action: 'U' }), async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const { reason } = req.body;
+    if (!reason?.trim()) { res.status(400).json({ error: 'Disqualification reason is required' }); return; }
+    const updated = await prisma.employeeIncentive.update({
+      where: { id: req.params.id },
+      data: { isDisqualified: true, disqualificationReason: reason, status: 'REJECTED' },
+    });
+    res.json({ statement: updated });
+  } catch (err: any) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+// Project equipment allocation on creation — handled via existing /api/projects POST
+// WBS activity update endpoint
+app.patch('/api/planning/:projectId/wbs/:activityId', optionalAuth, requirePermission('module.planning.create', { action: 'C' }), async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const { dailyTargetQty, weeklyTargetQty, requiredManpower, requiredMaterials, progressPct } = req.body;
+    const updated = await prisma.wbsActivity.update({
+      where: { id: req.params.activityId },
+      data: {
+        ...(dailyTargetQty !== undefined && { dailyTargetQty }),
+        ...(weeklyTargetQty !== undefined && { weeklyTargetQty }),
+        ...(requiredManpower !== undefined && { requiredManpower: JSON.stringify(requiredManpower) }),
+        ...(requiredMaterials !== undefined && { requiredMaterials: JSON.stringify(requiredMaterials) }),
+        ...(progressPct !== undefined && { progressPct }),
+      },
+    });
+    res.json({ activity: updated });
+  } catch (err: any) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+// Delegations list
+app.get('/api/delegations', optionalAuth, requirePermission('module.users.configure', { scopeType: 'COMPANY', action: 'X' }), async (_req: Request, res: Response) => {
+  try {
+    const delegations = await prisma.delegation.findMany({
+      where: { endsAt: { gte: new Date() } },
+      include: {
+        fromUser: { select: { fullName: true } },
+        toUser: { select: { fullName: true } },
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+    res.json({ delegations });
   } catch (err: any) {
     res.status(500).json({ error: err.message });
   }
@@ -1814,7 +2144,10 @@ function listen() {
 // Embedded workflow tests supply their own initialized database.
 let server: ReturnType<typeof listen>;
 if (require.main === module) {
-  initializeDatabase().then(() => { server = listen(); }).catch((error) => {
+  initializeDatabase().then(() => { server = listen();
+    const check=()=>void escalateOverdueRequests().catch(e=>console.error('Overdue request check failed',e));
+    check();const timer=setInterval(check,3600000);timer.unref();server.once('close',()=>clearInterval(timer));
+  }).catch((error) => {
     console.error('[YOS CORE API] Failed to initialize database:', error);
     process.exit(1);
   });

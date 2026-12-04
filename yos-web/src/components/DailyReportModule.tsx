@@ -1,4 +1,6 @@
 'use client';
+import { enqueueOfflineReport } from '../lib/offlineQueue';
+import DiarySummary from './DiarySummary';
 import DiaryCatalog, { type Catalog } from './DiaryCatalog';
 import ModalOverlay from './ModalOverlay';
 
@@ -9,7 +11,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../lib/authContext';
 import {
-  fetchProjects, submitDailyReport,
+  printRecord, fetchProjects, submitDailyReport,
   fetchManagedDailyReports, updateDailyReportStatus, fetchPendingDailyReports,
   fetchReportIncentiveEntries, saveReportIncentiveEntries, fetchProjectEmployees,
   uploadDailyReportAttachment, mediaUrl,
@@ -24,10 +26,10 @@ type EmployeeLogRow = { userId: string; attendanceStatus: 'PRESENT' | 'ABSENT' |
 
 type ManpowerRow = { tradeName: string; headcount: number; normalHours: number; otHours: number };
 type EquipmentRow = { equipmentId: string; ownershipType: string; workingHours: number; idleHours: number; downtimeHours: number; downtimeReason: string };
-type ProductionRow = { activityName: string; soilCondition: string; quantityExecuted: number; unit: string; remarks: string };
-type MaterialRow = { materialName: string; receivedQty: number; consumedQty: number; balanceQty: number; unit: string };
+type ProductionRow = { plannedQuantity: number; activityName: string; soilCondition: string; quantityExecuted: number; unit: string; remarks: string };
+type MaterialRow = { wastageQty: number; materialName: string; receivedQty: number; consumedQty: number; balanceQty: number; unit: string };
 type ConstraintRow = { issueDescription: string; actionTaken: string; status: string };
-type HseRow = { safetyObservations: string; incidentsAccidents: string; qualityChecks: string; nonConformities: string };
+type HseRow = { correctiveActions: string; safetyObservations: string; incidentsAccidents: string; qualityChecks: string; nonConformities: string };
 
 // Per production log: list of tagged employee IDs
 type IncentiveTag = { productionLogIndex: number; employeeIds: string[] };
@@ -60,10 +62,10 @@ function employeeLogFor(employee: ProjectEmployee): EmployeeLogRow {
   return { userId: employee.id, attendanceStatus: 'PRESENT', tradeName: employee.assignmentRole, normalHours: 8, otHours: 0, workDescription: '' };
 }
 function emptyEquipment(): EquipmentRow { return { equipmentId: '', ownershipType: 'OWNED', workingHours: 0, idleHours: 0, downtimeHours: 0, downtimeReason: '' }; }
-function emptyProduction(): ProductionRow { return { activityName: '', soilCondition: 'SOIL_WEATHERED_ROCK', quantityExecuted: 0, unit: 'ml', remarks: '' }; }
-function emptyMaterial(): MaterialRow { return { materialName: '', receivedQty: 0, consumedQty: 0, balanceQty: 0, unit: 'kg' }; }
+function emptyProduction(): ProductionRow { return { plannedQuantity: 0, activityName: '', soilCondition: 'SOIL_WEATHERED_ROCK', quantityExecuted: 0, unit: 'ml', remarks: '' }; }
+function emptyMaterial(): MaterialRow { return { wastageQty: 0, materialName: '', receivedQty: 0, consumedQty: 0, balanceQty: 0, unit: 'kg' }; }
 function emptyConstraint(): ConstraintRow { return { issueDescription: '', actionTaken: '', status: 'PENDING' }; }
-function emptyHse(): HseRow { return { safetyObservations: '', incidentsAccidents: '', qualityChecks: '', nonConformities: '' }; }
+function emptyHse(): HseRow { return { correctiveActions: '', safetyObservations: '', incidentsAccidents: '', qualityChecks: '', nonConformities: '' }; }
 
 function todayStr() { return new Date().toISOString().slice(0, 10); }
 function weekdayOf(dateStr: string) { return WEEKDAYS[new Date(dateStr).getDay() === 0 ? 6 : new Date(dateStr).getDay() - 1]; }
@@ -335,6 +337,7 @@ function ReportIncentivePanel({
                   key={log.id}
                   logIndex={i}
                   log={{
+                    plannedQuantity: 0,
                     activityName: log.activityName,
                     soilCondition: log.soilCondition,
                     quantityExecuted: log.quantityExecuted,
@@ -391,7 +394,7 @@ export default function DailyReportModule({ projectId, onProjectChange, onDirty 
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState<'submit' | 'pending' | 'history'>('submit');
+  const [activeTab, setActiveTab] = useState<'submit' | 'pending' | 'history' | 'summary'>('submit');
 
   // Form state
 
@@ -543,7 +546,8 @@ export default function DailyReportModule({ projectId, onProjectChange, onDirty 
     setError(null);
     try {
       // Build payload — the server maps each tag to its production log by index
-      const result = await submitDailyReport({
+      const payload = {
+        clientSubmissionId: globalThis.crypto?.randomUUID?.() || (Date.now().toString(36)+Math.random().toString(36).slice(2)),
         projectId,
         reportDate,
         weekday: weekdayOf(reportDate),
@@ -563,10 +567,21 @@ export default function DailyReportModule({ projectId, onProjectChange, onDirty 
             productionLogIndex: t.productionLogIndex,
             employees: t.employeeIds.map((id) => ({ userId: id })),
           })),
-      });
-
+      };
+      let result;
+      let queued=false;
+      try {
+        if (!navigator.onLine) throw new TypeError('Offline');
+        result=await submitDailyReport(payload);
+        if(result.offline) throw new TypeError('Offline');
+      } catch(err) {
+        if (!(err instanceof TypeError)) throw err;
+        if(reportFiles.length) throw new Error('Keep this draft open and reconnect to submit it with its attachments.');
+        enqueueOfflineReport(payload);
+        queued=true;
+      }
       if (reportFiles.length) {
-        if (!result.report?.id) throw new Error('The report was submitted, but the server did not return its ID for attachment upload.');
+        if (!result?.report?.id) throw new Error('The report was submitted, but the server did not return its ID for attachment upload.');
         setPendingAttachmentReportId(result.report.id);
         try {
           await uploadSelectedReportFiles(result.report.id);
@@ -577,7 +592,7 @@ export default function DailyReportModule({ projectId, onProjectChange, onDirty 
       }
 
       onDirty(false);
-      setFeedback(reportFiles.length ? 'Daily report and attachments submitted successfully.' : 'Daily report submitted successfully.');
+      setFeedback(queued ? 'Report saved on this device. It will sync when connected.' : reportFiles.length ? 'Daily report and attachments submitted successfully.' : 'Daily report submitted successfully.');
       setReportFiles([]);
       // Reset form
       setManpower([emptyManpower()]);
@@ -588,7 +603,7 @@ export default function DailyReportModule({ projectId, onProjectChange, onDirty 
       setConstraints([]);
       setHse(emptyHse());
       setIncentiveTags([]);
-      await loadData();
+      if (!queued) await loadData();
       setTimeout(() => setFeedback(null), 5000);
     } catch (err: any) {
       setError(err.message);
@@ -639,6 +654,7 @@ export default function DailyReportModule({ projectId, onProjectChange, onDirty 
           { id: 'submit', label: 'Submit Report' },
           { id: 'pending', label: `Pending Approval${pendingReports.length ? ` (${pendingReports.length})` : ''}` },
           { id: 'history', label: 'Manage Reports' },
+          ...(can('module.daily_report.view') ? [{ id: 'summary' as const, label: 'Summary' }] : []),
         ] as const).map(({ id, label }) => (
           <button
             key={id}
@@ -687,55 +703,7 @@ export default function DailyReportModule({ projectId, onProjectChange, onDirty 
               </button>
               <button
                 type="button"
-                onClick={async () => {
-                  setShowIncentiveWarning(false);
-                  const fakeEvent = { preventDefault: () => {} } as React.FormEvent;
-                  // Force submit without tags by bypassing warning
-                  setSaving(true);
-                  setError(null);
-                  try {
-                    if (pendingAttachmentReportId) {
-                      await uploadSelectedReportFiles(pendingAttachmentReportId);
-                      setPendingAttachmentReportId(null);
-                      setReportFiles([]);
-                      setFeedback('Saved report attachments uploaded successfully.');
-                      await loadData();
-                      return;
-                    }
-                    const result = await submitDailyReport({
-                      projectId, reportDate,
-                      weekday: weekdayOf(reportDate), weekNumber: weekNumberOf(reportDate),
-                      weather, workingHours,
-                      manpowerLogs: manpower.filter((m) => m.tradeName),
-                      employeeLogs,
-                      equipmentLogs: equipment.filter((e) => e.equipmentId),
-                      productionLogs: production.filter((p) => p.activityName),
-                      materialLogs: materials.filter((m) => m.materialName),
-                      constraints: constraints.filter((c) => c.issueDescription),
-                      hseLogs: [hse],
-                    });
-                    if (reportFiles.length) {
-                      if (!result.report?.id) throw new Error('The report was submitted, but the server did not return its ID for attachment upload.');
-                      setPendingAttachmentReportId(result.report.id);
-                      try {
-                        await uploadSelectedReportFiles(result.report.id);
-                        setPendingAttachmentReportId(null);
-                      } catch (uploadError: any) {
-                        throw new Error(`The report was saved, but an attachment could not be uploaded. Retry the remaining file(s) without submitting again. ${uploadError.message}`);
-                      }
-                    }
-                    onDirty(false);
-      setFeedback(reportFiles.length ? 'Report and attachments submitted without incentive tagging.' : 'Report submitted without incentive tagging.');
-                    setReportFiles([]);
-                    setManpower([emptyManpower()]); setEquipment([emptyEquipment()]);
-                    setEmployeeLogs([]);
-                    setProduction([emptyProduction()]); setMaterials([emptyMaterial()]);
-                    setConstraints([]); setHse(emptyHse()); setIncentiveTags([]);
-                    await loadData();
-                    setTimeout(() => setFeedback(null), 5000);
-                  } catch (err: any) { setError(err.message); }
-                  finally { setSaving(false); }
-                }}
+                onClick={() => void handleSubmit({preventDefault() {}} as React.FormEvent)}
                 className="rounded-lg bg-surface-2 px-3 py-1.5 text-xs font-semibold text-on-brand hover:bg-surface-2"
               >
                 Submit anyway
@@ -1017,6 +985,13 @@ export default function DailyReportModule({ projectId, onProjectChange, onDirty 
                       </select>
                     </label>
                     <label className="flex min-w-0 flex-col gap-1 text-xs font-medium text-text-2">
+                      <span>Planned quantity</span>
+                      <input type="number" min={0} step={0.01} placeholder="Qty"
+                        value={row.plannedQuantity || ''}
+                        onChange={(e) => setProduction((p) => p.map((r, j) => j === i ? { ...r, plannedQuantity: Number(e.target.value) } : r))}
+                        className="w-full min-w-0 text-text-1 rounded-lg border border-border-strong bg-surface-1 p-2 text-xs" />
+                    </label>
+                    <label className="flex min-w-0 flex-col gap-1 text-xs font-medium text-text-2">
                       <span>Quantity completed</span>
                       <input type="number" min={0} step={0.01} placeholder="Qty"
                         value={row.quantityExecuted || ''}
@@ -1074,9 +1049,9 @@ export default function DailyReportModule({ projectId, onProjectChange, onDirty 
                       onChange={(e) => setMaterials((p) => p.map((r, j) => j === i ? { ...r, materialName: e.target.value } : r))}
                       className="w-full min-w-0 text-text-1 rounded-lg border border-border-strong p-2 text-xs" />
                   </label>
-                  {(['receivedQty', 'consumedQty', 'balanceQty'] as const).map((field) => (
+                  {(['receivedQty', 'consumedQty', 'balanceQty', 'wastageQty'] as const).map((field) => (
                     <label key={field} className="flex min-w-0 flex-col gap-1 text-xs font-medium text-text-2">
-                      <span>{{ receivedQty: 'Quantity received', consumedQty: 'Quantity used', balanceQty: 'Remaining quantity' }[field]}</span>
+                      <span>{{ receivedQty: 'Quantity received', consumedQty: 'Quantity used', balanceQty: 'Remaining quantity', wastageQty: 'Wastage' }[field]}</span>
                       <input type="number" min={0} step={0.01}
                         value={row[field] || ''}
                         onChange={(e) => setMaterials((p) => p.map((r, j) => j === i ? { ...r, [field]: Number(e.target.value) } : r))}
@@ -1109,6 +1084,7 @@ export default function DailyReportModule({ projectId, onProjectChange, onDirty 
                 ['safetyObservations', 'Safety Observations'],
                 ['incidentsAccidents', 'Incidents / Accidents'],
                 ['qualityChecks', 'Quality Checks'],
+                ['correctiveActions', 'Corrective actions'],
                 ['nonConformities', 'Non-Conformities'],
               ] as const).map(([field, label]) => (
                 <label key={field} className="text-xs font-semibold text-text-1">
@@ -1298,6 +1274,7 @@ export default function DailyReportModule({ projectId, onProjectChange, onDirty 
       )}
 
       {/* ---- HISTORY TAB ---- */}
+      {activeTab === 'summary' && <DiarySummary projectId={projectId} />}
       {activeTab === 'history' && (
         <section className="space-y-3">
           <form
@@ -1439,6 +1416,7 @@ export default function DailyReportModule({ projectId, onProjectChange, onDirty 
                 }`}>
                   {r.approvalStatus}
                 </span>
+                {can('module.daily_report.export') && <button type="button" className="underline" onClick={()=>printRecord('/export/reports/'+r.id+'/pdf').catch(e=>setError(e.message))}>Print / save PDF</button>}
                 {r.revisionNo > 1 && (
                   <span className="rounded-md bg-surface-2 px-2 py-0.5 text-[10px] font-semibold text-text-2">
                     Rev {r.revisionNo}

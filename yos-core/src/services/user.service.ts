@@ -28,6 +28,7 @@ export interface CreateUserInput {
 }
 
 export interface UpdateUserInput {
+  isIncentiveEligible?: boolean;
   fullName?: string;
   profileImageUrl?: string | null;
   phone?: string;
@@ -51,7 +52,7 @@ export class UserService {
         fullName: true,
         fullNameAm: true,
         profileImageUrl: true,
-        phone: true,
+        phone: true, isIncentiveEligible: true,
         roleId: true,
         departmentId: true,
         isActive: true,
@@ -274,7 +275,7 @@ export class UserService {
         email: true,
         fullName: true,
         profileImageUrl: true,
-        phone: true,
+        phone: true, isIncentiveEligible: true,
         roleId: true,
         departmentId: true,
         isActive: true,
@@ -349,6 +350,7 @@ export class UserService {
     if (leavesAdministration) await this.assertNotLastAdministrator(id);
 
     const updateData: {
+      isIncentiveEligible?: boolean;
       fullName?: string;
       profileImageUrl?: string | null;
       phone?: string | null;
@@ -363,6 +365,10 @@ export class UserService {
         throw new Error('Profile photos must use an uploaded YOS image path.');
       }
       updateData.profileImageUrl = data.profileImageUrl;
+    }
+    if (data.isIncentiveEligible !== undefined) {
+      if (typeof data.isIncentiveEligible !== 'boolean') throw new Error('Invalid incentive eligibility');
+      updateData.isIncentiveEligible = data.isIncentiveEligible;
     }
     if (data.phone !== undefined) updateData.phone = data.phone || null;
     if (data.roleId !== undefined) updateData.roleId = data.roleId;
@@ -380,7 +386,7 @@ export class UserService {
           email: true,
           fullName: true,
           profileImageUrl: true,
-          phone: true,
+          phone: true, isIncentiveEligible: true,
           roleId: true,
           departmentId: true,
           isActive: true,
@@ -511,7 +517,7 @@ export class UserService {
         email: true,
         fullName: true,
         profileImageUrl: true,
-        phone: true,
+        phone: true, isIncentiveEligible: true,
         roleId: true,
         departmentId: true,
         isActive: true,

@@ -6,6 +6,7 @@ import { DailyReportWorkflowService } from './daily-report-workflow.service';
 import { ReportIncentiveService } from './report-incentive.service';
 
 export interface DailyReportSubmissionDTO {
+  clientSubmissionId?: string;
   projectId: string;
   reportDate: string; // YYYY-MM-DD
   ethiopianDate?: string;
@@ -38,6 +39,7 @@ export interface DailyReportSubmissionDTO {
   productionLogs: Array<{
     activityName: string;
     soilCondition: string;
+    plannedQuantity?: number;
     quantityExecuted: number;
     unit: string;
     remarks?: string;
@@ -47,6 +49,7 @@ export interface DailyReportSubmissionDTO {
     receivedQty: number;
     consumedQty: number;
     balanceQty: number;
+    wastageQty?: number;
     unit: string;
   }>;
   constraints?: Array<{
@@ -59,6 +62,7 @@ export interface DailyReportSubmissionDTO {
     incidentsAccidents?: string;
     qualityChecks?: string;
     nonConformities?: string;
+    correctiveActions?: string;
   }>;
   // Incentive tagging by production log index (0-based)
   incentiveEntries?: Array<{
@@ -72,6 +76,8 @@ export class ReportingService {
   static async submitDailyReport(data: DailyReportSubmissionDTO, authorUserId: string) {
     const reportDateObj = new Date(data.reportDate);
     const employeeLogs = data.employeeLogs || [];
+    const quantities = [...(data.productionLogs || []).flatMap(row => [row.plannedQuantity ?? 0, row.quantityExecuted]), ...(data.materialLogs || []).map(row => row.wastageQty ?? 0)];
+    if (quantities.some(value => !Number.isFinite(value) || value < 0)) throw new Error('Production and wastage quantities must be non-negative numbers.');
     const attendanceStatuses = new Set(['PRESENT', 'ABSENT', 'LEAVE', 'HALF_DAY']);
     const employeeIds = employeeLogs.map((row) => row.userId);
     if (new Set(employeeIds).size !== employeeIds.length) {
@@ -151,7 +157,8 @@ export class ReportingService {
               ethiopianDate: data.ethiopianDate,
               weekday: data.weekday,
               weekNumber: data.weekNumber,
-              weather: data.weather || 'Clear',
+
+            weather: data.weather || 'Clear',
               workingHours: data.workingHours || 8.0,
               preparedById: authorUserId,
               approvalStatus: 'SUBMITTED',
@@ -213,6 +220,7 @@ export class ReportingService {
               dailyReportId: newReport.id,
               activityName: p.activityName,
               soilCondition: p.soilCondition,
+              plannedQuantity: p.plannedQuantity ?? 0,
               quantityExecuted: p.quantityExecuted,
               unit: p.unit,
               remarks: p.remarks,
@@ -236,6 +244,7 @@ export class ReportingService {
                 receivedQty: mat.receivedQty,
                 consumedQty: mat.consumedQty,
                 balanceQty: mat.balanceQty,
+                wastageQty: mat.wastageQty ?? 0,
                 unit: mat.unit,
               })),
             });
@@ -262,8 +271,45 @@ export class ReportingService {
                 incidentsAccidents: h.incidentsAccidents,
                 qualityChecks: h.qualityChecks,
                 nonConformities: h.nonConformities,
+                correctiveActions: h.correctiveActions,
               })),
             });
+          }
+
+          // 7. Equipment cost transfer automation
+          if (data.equipmentLogs?.length) {
+            const equipmentIds = data.equipmentLogs.map((e) => e.equipmentId);
+            const [equipmentMasters, rateOverrides] = await Promise.all([
+              tx.equipmentMaster.findMany({ where: { id: { in: equipmentIds } } }),
+              tx.projectEquipmentRate.findMany({ where: { projectId: data.projectId, equipmentId: { in: equipmentIds } } }),
+            ]);
+            const overrideMap = new Map(rateOverrides.map((r) => [r.equipmentId, r]));
+            const masterMap = new Map(equipmentMasters.map((e) => [e.id, e]));
+            for (const eLog of data.equipmentLogs) {
+              const master = masterMap.get(eLog.equipmentId);
+              if (!master) continue;
+              const override = overrideMap.get(eLog.equipmentId);
+              const opRate = override?.hourlyOpRate ?? master.defaultHourlyOpRate;
+              const idleRate = override?.hourlyIdleRate ?? master.defaultHourlyIdleRate;
+              const billableCostCivil = eLog.workingHours * opRate + eLog.idleHours * idleRate;
+              const mechanicalIncome = eLog.workingHours * opRate;
+              const downtimeCostMech = eLog.downtimeHours * opRate;
+              await tx.equipmentCostTransfer.create({
+                data: {
+                sourceReportId: newReport.id,
+                  projectId: data.projectId,
+                  equipmentId: eLog.equipmentId,
+                  weekNumber: data.weekNumber,
+                  year: reportDateObj.getFullYear(),
+                  operatingHours: eLog.workingHours,
+                  idleHours: eLog.idleHours,
+                  downtimeHours: eLog.downtimeHours,
+                  billableCostCivil,
+                  mechanicalIncome,
+                  downtimeCostMech,
+                },
+              });
+            }
           }
 
           await tx.auditLog.create({
@@ -290,7 +336,8 @@ export class ReportingService {
             }
           }
 
-          return tx.dailyReport.findUnique({
+          if (data.clientSubmissionId) await tx.reportSubmissionReceipt.create({data:{clientSubmissionId:data.clientSubmissionId,reportId:newReport.id!,authorId:authorUserId,projectId:data.projectId}});
+        return tx.dailyReport.findUnique({
             where: { id: newReport.id },
             include: {
               manpowerLogs: true,
@@ -337,6 +384,7 @@ export class ReportingService {
         await tx.dailyReport.update({
           where: { id: existing.id },
           data: {
+
             weather: data.weather || 'Clear',
             workingHours: data.workingHours || 8.0,
             ethiopianDate: data.ethiopianDate,
@@ -346,6 +394,7 @@ export class ReportingService {
           },
         });
 
+        await tx.equipmentCostTransfer.deleteMany({ where: { sourceReportId: existing.id } });
         // Clear children for fresh reload
         await tx.dailyManpowerLog.deleteMany({ where: { dailyReportId: existing.id } });
         await tx.dailyEmployeeLog.deleteMany({ where: { dailyReportId: existing.id } });
@@ -363,6 +412,7 @@ export class ReportingService {
             ethiopianDate: data.ethiopianDate,
             weekday: data.weekday,
             weekNumber: data.weekNumber,
+
             weather: data.weather || 'Clear',
             workingHours: data.workingHours || 8.0,
             preparedById: authorUserId,
@@ -426,6 +476,7 @@ export class ReportingService {
           dailyReportId: reportId!,
           activityName: p.activityName,
           soilCondition: p.soilCondition,
+          plannedQuantity: p.plannedQuantity ?? 0,
           quantityExecuted: p.quantityExecuted,
           unit: p.unit,
           remarks: p.remarks,
@@ -449,6 +500,7 @@ export class ReportingService {
             receivedQty: mat.receivedQty,
             consumedQty: mat.consumedQty,
             balanceQty: mat.balanceQty,
+            wastageQty: mat.wastageQty ?? 0,
             unit: mat.unit,
           })),
         });
@@ -475,8 +527,45 @@ export class ReportingService {
             incidentsAccidents: h.incidentsAccidents,
             qualityChecks: h.qualityChecks,
             nonConformities: h.nonConformities,
+            correctiveActions: h.correctiveActions,
           })),
         });
+      }
+
+      // 7. Equipment cost transfer automation
+      if (data.equipmentLogs?.length) {
+        const equipmentIds = data.equipmentLogs.map((e) => e.equipmentId);
+        const [equipmentMasters, rateOverrides] = await Promise.all([
+          tx.equipmentMaster.findMany({ where: { id: { in: equipmentIds } } }),
+          tx.projectEquipmentRate.findMany({ where: { projectId: data.projectId, equipmentId: { in: equipmentIds } } }),
+        ]);
+        const overrideMap = new Map(rateOverrides.map((r) => [r.equipmentId, r]));
+        const masterMap = new Map(equipmentMasters.map((e) => [e.id, e]));
+        for (const eLog of data.equipmentLogs) {
+          const master = masterMap.get(eLog.equipmentId);
+          if (!master) continue;
+          const override = overrideMap.get(eLog.equipmentId);
+          const opRate = override?.hourlyOpRate ?? master.defaultHourlyOpRate;
+          const idleRate = override?.hourlyIdleRate ?? master.defaultHourlyIdleRate;
+          const billableCostCivil = eLog.workingHours * opRate + eLog.idleHours * idleRate;
+          const mechanicalIncome = eLog.workingHours * opRate;
+          const downtimeCostMech = eLog.downtimeHours * opRate;
+          await tx.equipmentCostTransfer.create({
+            data: {
+                sourceReportId: reportId!,
+              projectId: data.projectId,
+              equipmentId: eLog.equipmentId,
+              weekNumber: data.weekNumber,
+              year: reportDateObj.getFullYear(),
+              operatingHours: eLog.workingHours,
+              idleHours: eLog.idleHours,
+              downtimeHours: eLog.downtimeHours,
+              billableCostCivil,
+              mechanicalIncome,
+              downtimeCostMech,
+            },
+          });
+        }
       }
 
       await tx.auditLog.create({
@@ -503,6 +592,7 @@ export class ReportingService {
         }
       }
 
+        if (data.clientSubmissionId) await tx.reportSubmissionReceipt.create({data:{clientSubmissionId:data.clientSubmissionId,reportId:reportId!,authorId:authorUserId,projectId:data.projectId}});
         return tx.dailyReport.findUnique({
           where: { id: reportId },
           include: {

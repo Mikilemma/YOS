@@ -37,12 +37,12 @@ function safeDisplayName(value: string) {
 export async function storeIncomingMedia(
   req: Request,
   originalName: string,
-  area: 'reports' | 'profiles',
+  area: 'reports' | 'profiles' | 'requests',
   imageOnly = false
 ): Promise<StoredMedia> {
   const fileName = safeDisplayName(originalName);
   const extension = path.extname(fileName).slice(1).toLowerCase();
-  const supportedTypes = MIME_BY_EXTENSION[extension];
+  const supportedTypes = area === 'requests' && extension === 'pdf' ? ['application/pdf'] : MIME_BY_EXTENSION[extension];
   if (!supportedTypes || (imageOnly && !IMAGE_EXTENSIONS.has(extension))) {
     throw new Error(imageOnly ? 'Choose a supported image file.' : 'Choose a supported image or video file.');
   }

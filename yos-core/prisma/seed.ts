@@ -1,3 +1,4 @@
+import {ensureFunctionalCatalog} from '../src/functional-catalog';
 import { PrismaClient } from '@prisma/client';
 import * as bcrypt from 'bcryptjs';
 import path from 'path';
@@ -39,6 +40,7 @@ async function main() {
     });
     roleMap[r.roleName] = role.id;
   }
+  await ensureFunctionalCatalog(prisma);
   console.log('[SEED] Roles seeded.');
 
   // 2. DEPARTMENTS

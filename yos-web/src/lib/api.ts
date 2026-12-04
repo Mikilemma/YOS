@@ -132,6 +132,25 @@ export async function diaryCatalogApi(projectId: string, reviewId = '', body?: o
   return result;
 }
 
+export async function printRecord(path:string) {
+  const tab=window.open('about:blank','_blank');
+  if(!tab) throw new Error('Allow the print window to open.');
+  tab.opener=null;
+  try {
+    const r=await apiFetch(API_BASE+path);
+    if(!r.ok) throw new Error((await r.json()).error || 'Print unavailable.');
+    const html=await r.text();
+    tab.document.open(); tab.document.write(html); tab.document.close(); tab.focus(); tab.print();
+  } catch(e) {tab.close();throw e;}
+}
+
+export async function projectData(path: string, body?: object, method = 'POST') {
+  const response = await apiFetch(API_BASE + path, body ? {method, headers: {'Content-Type':'application/json'}, body: JSON.stringify(body)} : {cache:'no-store'});
+  const result = await response.json();
+  if (!response.ok) throw new Error(result.error || 'Unable to load project data.');
+  return result;
+}
+
 export async function fetchFleet() {
   const res = await apiFetch(`${API_BASE}/fleet`, { cache: 'no-store' });
   if (!res.ok) throw new Error('Failed to fetch fleet telemetry');
@@ -344,6 +363,17 @@ function uploadBlob(url: string, file: File, options: UploadOptions = {}) {
   });
 }
 
+export function uploadRequestAttachment(id:string,file:File) {
+  return uploadBlob(API_BASE+'/requests/'+id+'/attachments?fileName='+encodeURIComponent(file.name),file);
+}
+export async function downloadRequestAttachment(id:string, attachment:{id:string;fileName:string}) {
+  const response=await apiFetch(API_BASE+'/requests/'+id+'/attachments/'+attachment.id);
+  if(!response.ok) throw new Error('Unable to download attachment.');
+  const url=URL.createObjectURL(await response.blob());
+  const link=document.createElement('a');link.href=url;link.download=attachment.fileName;link.click();
+  setTimeout(()=>URL.revokeObjectURL(url),30000);
+}
+
 export async function uploadDailyReportAttachment(reportId: string, file: File, options: UploadOptions = {}) {
   const query = new URLSearchParams({ fileName: file.name });
   return uploadBlob(
@@ -444,12 +474,12 @@ export async function processIncentiveAction(
   statementId: string,
   action: 'APPROVE' | 'REJECT',
   remarks?: string,
-  appraisalScorePercent?: number
+  performanceBreakdown?: Record<string, number>
 ) {
   const res = await apiFetch(`${API_BASE}/incentives/${statementId}/approval`, {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ action, remarks, appraisalScorePercent }),
+    body: JSON.stringify({ action, remarks, performanceBreakdown }),
   });
   if (!res.ok) {
     const err = await res.json();

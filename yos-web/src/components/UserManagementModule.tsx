@@ -51,6 +51,7 @@ import {
   mediaUrl,
 } from '../lib/api';
 import DailyReportWorkflowModule from './DailyReportWorkflowModule';
+import WorkflowAdmin from './WorkflowAdmin';
 import IncentiveWorkflowModule from './IncentiveWorkflowModule';
 
 const INHERIT_USER_ROLE = '__INHERIT_USER_ROLE__';
@@ -113,7 +114,7 @@ type RoleGrant = {
   scopeValue?: string | null;
 };
 
-export type UserManagementSubTab = 'users' | 'roles' | 'limits' | 'workflow' | 'incentiveWorkflow';
+export type UserManagementSubTab = 'users' | 'roles' | 'limits' | 'workflow' | 'incentiveWorkflow' | 'routes' | 'delegations';
 
 // Every administration endpoint requires COMPANY scope, so each panel maps to the
 // single permission its data calls need.
@@ -123,8 +124,9 @@ const SUB_TAB_PERMISSION: Record<UserManagementSubTab, string> = {
   limits: 'module.users.view',
   workflow: 'module.approvals.configure',
   incentiveWorkflow: 'module.approvals.configure',
+  routes:'module.approvals.configure',delegations:'module.users.configure',
 };
-const SUB_TAB_ORDER: UserManagementSubTab[] = ['users', 'roles', 'limits', 'workflow', 'incentiveWorkflow'];
+const SUB_TAB_ORDER: UserManagementSubTab[] = ['users', 'roles', 'limits', 'workflow', 'incentiveWorkflow','routes','delegations'];
 
 interface UserManagementModuleProps {
   activeRole: any;
@@ -209,6 +211,7 @@ export default function UserManagementModule({
   });
 
   const [editForm, setEditForm] = useState({
+    isIncentiveEligible: true,
     fullName: '',
     phone: '',
     roleId: '',
@@ -313,6 +316,7 @@ export default function UserManagementModule({
       const payload: any = {
         fullName: editForm.fullName,
         phone: editForm.phone.trim(),
+        isIncentiveEligible: editForm.isIncentiveEligible,
         roleId: editForm.roleId,
         departmentId: editForm.departmentId,
       };
@@ -582,6 +586,7 @@ export default function UserManagementModule({
     setSelectedUser(user);
     setEditForm({
       fullName: user.fullName,
+      isIncentiveEligible: user.isIncentiveEligible !== false,
       phone: user.phone || '',
       roleId: user.roleId,
       departmentId: user.departmentId,
@@ -725,6 +730,7 @@ export default function UserManagementModule({
               ...(canUseSubTab('workflow')
                 ? [
                     { id: 'workflow', label: 'Report Workflow', icon: Sliders },
+                    {id:'delegations',label:'Delegations',icon:Sliders},{id:'routes',label:'Request routes',icon:CheckCircle2},
                     { id: 'incentiveWorkflow', label: 'Incentive Workflow', icon: CheckCircle2 },
                   ]
                 : []),
@@ -751,6 +757,7 @@ export default function UserManagementModule({
         <DailyReportWorkflowModule projects={projects} />
       )}
 
+      {(activeSubTab==='routes' || activeSubTab==='delegations') && <WorkflowAdmin key={activeSubTab} kind={activeSubTab} users={users} roles={roles} projects={projects} permissions={permissions}/>}
       {activeSubTab === 'incentiveWorkflow' && canUseSubTab('incentiveWorkflow') && (
         <IncentiveWorkflowModule projects={projects} />
       )}
@@ -1410,6 +1417,7 @@ export default function UserManagementModule({
                 </div>
               </div>
 
+              <label className="flex gap-2"><input type="checkbox" checked={editForm.isIncentiveEligible} onChange={e=>setEditForm({...editForm,isIncentiveEligible:e.target.checked})}/> Eligible for incentives</label>
               <div>
                 <label htmlFor="UserManagementModule-field-13" className="font-semibold text-text-1 block mb-1">Reset Password (Optional):</label>
                 <input id="UserManagementModule-field-13"

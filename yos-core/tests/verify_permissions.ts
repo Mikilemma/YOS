@@ -147,7 +147,11 @@ async function runVerification() {
   if (report1.revisionNo !== 1) throw new Error('First report should be revision 1');
 
   // Approve the report
-  const approved = await ReportingService.updateReportStatus(report1.id, 'APPROVE', md.id, 'Approved after site verification');
+  const pmReviewer=await prisma.user.findUniqueOrThrow({where:{username:'pm_kazanchis'}});
+  const technicalReviewer=await prisma.user.findUniqueOrThrow({where:{username:'td'}});
+  await ReportingService.updateReportStatus(report1.id,'APPROVE',pmReviewer.id,'Project reviewed');
+  await ReportingService.updateReportStatus(report1.id,'APPROVE',civilMgr.id,'Civil reviewed');
+  const approved = await ReportingService.updateReportStatus(report1.id, 'APPROVE', technicalReviewer.id, 'Approved after site verification');
   console.log(`[PASS] Report approved: status ${approved.approvalStatus}`);
 
   // Submit again for same date → should create revision 2

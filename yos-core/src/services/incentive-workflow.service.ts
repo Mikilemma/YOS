@@ -256,6 +256,8 @@ export class IncentiveWorkflowService {
       }),
     ]);
     if (!employee || !employee.isActive) throw new Error('Employee not found or inactive');
+    if (!(employee as any).isIncentiveEligible) throw new Error('This employee is not eligible for incentive statements');
+    if (!employee.isIncentiveEligible) throw new Error('Employee is ineligible for incentives');
     if (!submitter || !submitter.isActive) throw new Error('Submitting user not found or inactive');
     if (!(await this.hasProjectPermission(
       submittedById,
@@ -396,7 +398,7 @@ export class IncentiveWorkflowService {
     });
   }
 
-  static async listStatementsForUser(userId: string) {
+  static async listStatementsForUser(userId: string, ownOnly = false, statementId?: string) {
     const user = await prisma.user.findUnique({
       where: { id: userId },
       select: { id: true, roleId: true, departmentId: true, department: { select: { wing: true } } },
@@ -410,6 +412,7 @@ export class IncentiveWorkflowService {
     });
     const assignedProjectIds = new Set(assignments.map((assignment) => assignment.projectId));
     const statements = await prisma.employeeIncentive.findMany({
+      where: { id: statementId, employeeId: ownOnly ? userId : undefined },
       include: {
         employee: {
           select: {
@@ -438,7 +441,7 @@ export class IncentiveWorkflowService {
       orderBy: { createdAt: 'desc' },
       take: 500,
     });
-    const visibleStatements = statements.filter((statement) => grants.some((grant) => {
+    const visibleStatements = statements.filter((statement) => statement.employeeId === userId || grants.some((grant) => {
       if (grant.scopeType === 'COMPANY') return true;
       if (grant.scopeType === 'OWN') {
         return statement.employeeId === userId || statement.submittedById === userId;
@@ -472,7 +475,7 @@ export class IncentiveWorkflowService {
     actorUserId: string,
     action: 'APPROVE' | 'REJECT',
     remarks?: string,
-    appraisalScorePercent?: number
+    breakdown?: Record<string, number>
   ) {
     if (!['APPROVE', 'REJECT'].includes(action)) throw new Error('Unsupported incentive approval action');
     if (action === 'REJECT' && !remarks?.trim()) throw new Error('A reason is required to reject an incentive statement');
@@ -533,9 +536,18 @@ export class IncentiveWorkflowService {
       const isFirstStep = currentIndex === 0;
       let updatedStatementData: Prisma.EmployeeIncentiveUpdateInput = {};
       if (action === 'APPROVE' && isFirstStep && !statement.appraisalRecorded) {
-        if (!Number.isFinite(appraisalScorePercent) || appraisalScorePercent! < 0 || appraisalScorePercent! > 100) {
-          throw new Error('The immediate supervisor must enter an appraisal score between 0 and 100');
+        const weights = { productivity: 35, schedule: 20, quality: 15, hse: 15, equipmentCare: 10, attendance: 5 };
+        let weighted = 0;
+        const components: Record<string, number> = {};
+        for (const [key, weight] of Object.entries(weights)) {
+          const value = breakdown?.[key];
+          if (typeof value !== 'number' || !Number.isFinite(value) || value < 0 || value > 100) {
+            throw new Error('Enter an appraisal score between 0 and 100 for ' + key);
+          }
+          components[key] = value;
+          weighted += weight * value;
         }
+        const appraisalScorePercent = Math.round(weighted) / 100;
         const evaluation = await tx.appraisalEvaluation.create({
           data: {
             employeeId: statement.employeeId,
@@ -551,6 +563,7 @@ export class IncentiveWorkflowService {
           0
         );
         updatedStatementData = {
+          performanceBreakdown: JSON.stringify(components),
           appraisalScorePercent: evaluation.scorePercent,
           appraisalRecorded: true,
           appraisalAmount,

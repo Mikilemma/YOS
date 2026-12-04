@@ -60,6 +60,16 @@ import GeotechnicalModule from '../components/GeotechnicalModule';
 import StoreInventoryModule from '../components/StoreInventoryModule';
 import UserManagementModule, { type UserManagementSubTab } from '../components/UserManagementModule';
 import IncentiveManagementModule from '../components/IncentiveManagementModule';
+import OperationsOverview from '../components/OperationsOverview';
+import BudgetControls from '../components/BudgetControls';
+import MechanicalReports from '../components/MechanicalReports';
+import MechanicalDashboard from '../components/MechanicalDashboard';
+import RequestApprovalModule from '../components/RequestApprovalModule';
+import MyIncentives from '../components/MyIncentives';
+import ActivitySchedule from '../components/ActivitySchedule';
+import PlannedVsActualChart from '../components/PlannedVsActualChart';
+import ActivityEditor from '../components/ActivityEditor';
+import RevenueSummary from '../components/RevenueSummary';
 import DiaryCatalog from '../components/DiaryCatalog';
 import DailyReportModule from '../components/DailyReportModule';
 import DashboardInsights from '../components/DashboardInsights';
@@ -70,7 +80,7 @@ import {
   fetchProjects,
   fetchFleet,
   fetchRequests,
-  processRequestAction,
+  printRecord,
   fetchPeriodTurnover,
   fetchPlanningWBS,
   fetchBudget,
@@ -116,9 +126,6 @@ export default function YOSDashboard() {
   const [isSyncing, setIsSyncing] = useState(false);
   const [syncMessage, setSyncMessage] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
-  const [approvalConfirmation, setApprovalConfirmation] = useState<{ reqId: string; action: 'APPROVE' | 'REJECT' } | null>(null);
-  const [approvalRemarks, setApprovalRemarks] = useState('');
-  const [isProcessingApproval, setIsProcessingApproval] = useState(false);
 
   // Multi-Project Portfolio States
   const [projects, setProjects] = useState<any[]>([]);
@@ -131,6 +138,7 @@ export default function YOSDashboard() {
   };
   const [showNewProjectModal, setShowNewProjectModal] = useState(false);
   const [newProjectForm, setNewProjectForm] = useState({
+    category:'FOUNDATION', equipmentIds: [] as string[], latitude:'', longitude:'',
     projectCode: '',
     projectName: '',
     clientName: '',
@@ -227,19 +235,6 @@ export default function YOSDashboard() {
   const [expandedAuditId, setExpandedAuditId] = useState<string | null>(null);
   const [isBackingUp, setIsBackingUp] = useState(false);
 
-  // Module 04: New Requisition Modal State (ToR pp. 17-18)
-  const [showNewReqModal, setShowNewReqModal] = useState(false);
-  const [newReqForm, setNewReqForm] = useState({
-    category: 'MATERIAL',
-    itemDescription: '',
-    quantity: 1,
-    unit: '',
-    estimatedUnitCost: 0,
-    justification: '',
-    isUrgent: false,
-    requiredDate: new Date(Date.now() + 5 * 86400000).toISOString().split('T')[0],
-  });
-
   // ToR Notification Center State (Mockups pp. 43-46)
   const [showNotifications, setShowNotifications] = useState(false);
   const [notificationsList, setNotificationsList] = useState<any[]>([]);
@@ -277,7 +272,9 @@ export default function YOSDashboard() {
   // Initialize Network Listeners & Load Data
   useEffect(() => {
     setIsOnline(navigator.onLine);
-    setOfflineQueue(getOfflineReportsQueue());
+    const queued = getOfflineReportsQueue();
+    setOfflineQueue(queued);
+    if (role?.id && navigator.onLine && queued.length) void triggerAutoSync();
 
     const handleOnline = () => {
       setIsOnline(true);
@@ -285,14 +282,17 @@ export default function YOSDashboard() {
     };
     const handleOffline = () => setIsOnline(false);
 
+    const refreshQueue = () => setOfflineQueue(getOfflineReportsQueue());
+    window.addEventListener('yos-queue-updated', refreshQueue);
     window.addEventListener('online', handleOnline);
     window.addEventListener('offline', handleOffline);
 
     return () => {
+      window.removeEventListener('yos-queue-updated', refreshQueue);
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
     };
-  }, []);
+  }, [role?.id]);
 
   // Reload project-specific data when selected project changes
   useEffect(() => {
@@ -488,7 +488,7 @@ export default function YOSDashboard() {
     setCreating(true);
     setCreationError('');
     try {
-      const res = await createNewProject(newProjectForm);
+      const res = await createNewProject({...newProjectForm, latitude:newProjectForm.latitude===''?undefined:Number(newProjectForm.latitude), longitude:newProjectForm.longitude===''?undefined:Number(newProjectForm.longitude)});
       setProjects((prev) => [res.project, ...prev]);
       setSelectedProjectId(res.project.id);
       setShowNewProjectModal(false);
@@ -642,39 +642,6 @@ export default function YOSDashboard() {
     }
   };
 
-  // Handle Requisition Approval
-  const handleApprovalAction = async (reqId: string, action: 'APPROVE' | 'REJECT', remarks = '') => {
-    if (!can('module.approvals.approve')) {
-      setActionError(`Access denied: ${activeRole.name} does not have requisition approval permission.`);
-      return;
-    }
-    if (action === 'REJECT' && !remarks.trim()) {
-      setActionError('Enter a reason before rejecting this requisition.');
-      return;
-    }
-    if (isProcessingApproval) return;
-    setIsProcessingApproval(true);
-    setActionError(null);
-    try {
-      const { request } = await processRequestAction(reqId, action, remarks.trim() || `Approved by ${activeRole.name} via YOS Portal`);
-      setRequisitions((prev) =>
-        prev.map((r) =>
-          r.id === reqId
-            ? { ...r, ...request }
-            : r
-        )
-      );
-      setApprovalConfirmation(null);
-      setApprovalRemarks('');
-      setSyncMessage(`Decision recorded. Requisition status: ${request.currentStatus.replace(/_/g, ' ')}.`);
-      setTimeout(() => setSyncMessage(null), 5000);
-    } catch (err: any) {
-      setActionError(`Requisition ${action.toLowerCase()} failed: ${err.message}`);
-    } finally {
-      setIsProcessingApproval(false);
-    }
-  };
-
   const activeProject = projects.find((p) => p.id === selectedProjectId) || projects[0] || { id: '', projectCode: '', projectName: 'No project selected', clientName: '', contractAmount: null, status: '' };
 
   const totalPortfolioSum = projects.reduce((acc, p) => acc + (p.contractAmount || 0), 0);
@@ -790,6 +757,7 @@ export default function YOSDashboard() {
             (r) => (r.currentStatus || r.status) === 'SUBMITTED' || (r.currentStatus || r.status) === 'UNDER_REVIEW'
           ).length,
         },
+        { id: 'my_incentives', name: 'My Incentives', icon: Award, permissionKey: '' },
         { id: 'incentives', name: 'Incentive Calculator', icon: Award, permissionKey: 'module.incentives.view' },
       ],
     },
@@ -809,6 +777,8 @@ export default function YOSDashboard() {
             { id: 'roles', name: 'Roles & Permissions', permissionKey: 'module.users.view', scopeType: 'COMPANY' },
             { id: 'limits', name: 'Approval Limits', permissionKey: 'module.users.view', scopeType: 'COMPANY' },
             { id: 'workflow', name: 'Report Workflow', permissionKey: 'module.approvals.configure', scopeType: 'COMPANY' },
+            {id:'delegations',name:'Delegations',permissionKey:'module.users.configure',scopeType:'COMPANY'},
+            {id:'routes',name:'Request routes',permissionKey:'module.approvals.configure',scopeType:'COMPANY'},
             { id: 'incentiveWorkflow', name: 'Incentive Workflow', permissionKey: 'module.approvals.configure', scopeType: 'COMPANY' },
           ],
         },
@@ -822,7 +792,7 @@ export default function YOSDashboard() {
       items: section.items
         .filter(
           (item) =>
-            can(item.permissionKey, item.scopeType) ||
+            item.id === 'my_incentives' || can(item.permissionKey, item.scopeType) ||
             (!!item.altPermissionKey && can(item.altPermissionKey, item.scopeType))
         )
         .map((item) => ({
@@ -1221,6 +1191,9 @@ export default function YOSDashboard() {
           )}
           {[...generalFailures, ...projectFailures].filter(issue => activeTab === issue.panel || activeTab === "executive").map((issue,index) => <p key={issue.name + index} role="alert" className="mb-2 rounded-lg border p-3 text-danger">{issue.name} unavailable. <button className="underline" onClick={() => { void loadData(); if (selectedProjectId) void loadProjectSpecificData(selectedProjectId); }}>Retry loading</button></p>)}
           {/* TAB 1: EXECUTIVE DASHBOARD */}
+          {activeTab === 'daily_report' && activeProject.latitude != null && activeProject.longitude != null && <iframe title="Project location" loading="lazy" className="w-full rounded-xl border" src={'https://maps.google.com/maps?output=embed&q='+encodeURIComponent(activeProject.latitude+','+activeProject.longitude)} />}
+          {(activeTab==='executive' || activeTab==='daily_report') && <details className="rounded-xl border bg-surface-1 p-3"><summary>Project performance</summary><OperationsOverview key={activeTab+selectedProjectId} projects={projects} initialProject={activeTab==='daily_report'?selectedProjectId:''}/></details>}
+          {activeTab === 'executive' && can('module.budget.view','COMPANY') && <RevenueSummary />}
           {activeTab === 'executive' && (
             <div className="space-y-6">
               {/* Header Title & Date Banner */}
@@ -1471,11 +1444,10 @@ export default function YOSDashboard() {
                 </div>
               </div>
 
-              <section className="rounded-xl border border-border-subtle bg-surface-1 p-5" aria-labelledby="scurve-title">
-                <h4 id="scurve-title" className="text-sm font-semibold text-brand">Progress S-curve</h4>
-                <p className="mt-2 text-sm text-text-2">A project schedule baseline is required before planned progress and forecast dates can be shown. The current forecast is not available from validated project data.</p>
-              </section>
+              <ActivitySchedule activities={wbsActivities}/>
+              <PlannedVsActualChart activities={wbsActivities}/>
 
+              {<ActivityEditor key={selectedProjectId} projectId={selectedProjectId} activities={wbsActivities} onSave={()=>void loadProjectSpecificData(selectedProjectId)} />}
               {/* Geotechnical WBS Table */}
               <div className="bg-surface-1 rounded-xl border border-border-subtle shadow-sm overflow-hidden">
                 <div className="p-4 bg-bg border-b border-border-subtle flex justify-between items-center">
@@ -1491,7 +1463,7 @@ export default function YOSDashboard() {
                       <th className="py-3 px-4">Activity Description</th>
                       <th className="py-3 px-4">Category</th>
                       <th className="py-3 px-4">Unit</th>
-                      <th className="py-3 px-4">Planned Qty</th>
+                      <th className="py-3 px-4">Planned / actual quantity</th>
                       <th className="py-3 px-4">Start Date</th>
                       <th className="py-3 px-4">End Date</th>
                       <th className="py-3 px-4">Status / Progress</th>
@@ -1508,7 +1480,7 @@ export default function YOSDashboard() {
                           </span>
                         </td>
                         <td className="py-3 px-4 font-semibold text-text-2">{act.unit}</td>
-                        <td className="py-3 px-4 font-semibold text-brand">{act.plannedQty}</td>
+                        <td className="py-3 px-4 font-semibold text-brand">{act.plannedQty} / {act.actualQty ?? 'Unavailable'}</td>
                         <td className="py-3 px-4 text-text-2">{new Date(act.startDate).toLocaleDateString()}</td>
                         <td className="py-3 px-4 text-text-2">{new Date(act.endDate).toLocaleDateString()}</td>
                         <td className="py-3 px-4">
@@ -1592,6 +1564,14 @@ export default function YOSDashboard() {
                 </div>
               </div>
 
+              {budgetData && <div className="grid gap-3 sm:grid-cols-3">
+                {[
+                  ['Remaining budget / cost variance',budgetData.remainingBudget],
+                  ['Estimated cost at completion',budgetData.eac],
+                  ['Cost per '+(budgetData.productionUnit || 'production unit'),budgetData.costPerUnit],
+                ].map(([label,value])=><article key={label} className="rounded-xl border bg-surface-1 p-4"><h4>{label}</h4><strong>{value==null?'Unavailable':'ETB '+Number(value).toLocaleString(undefined,{maximumFractionDigits:2})}</strong></article>)}
+              </div>}
+              <BudgetControls key={selectedProjectId} projectId={selectedProjectId} categories={(budgetData?.categories || []).map((c:any)=>c.category)}/>
               {/* 7 Cost Buckets Table */}
               <div className="bg-surface-1 rounded-xl border border-border-subtle shadow-sm overflow-hidden">
                 <div className="p-4 bg-bg border-b border-border-subtle flex justify-between items-center">
@@ -1703,6 +1683,8 @@ export default function YOSDashboard() {
           )}
 
           {/* TAB 5: MECHANICAL FLEET, PREVENTIVE MAINTENANCE & JOB CARDS */}
+          {activeTab==='fleet' && selectedProjectId && <details className="mb-4 rounded-xl border bg-surface-1 p-4"><summary className="font-semibold">Mechanical reports</summary><MechanicalReports projectId={selectedProjectId} assets={fleetList}/></details>}
+          {activeTab === 'fleet' && can('module.fleet.view','COMPANY') && <details className="mb-4 rounded-xl border p-4"><summary className="font-semibold">Mechanical planning and availability</summary><MechanicalDashboard/></details>}
           {activeTab === 'fleet' && ![...generalFailures, ...projectFailures].some(issue => issue.panel === 'fleet') && (
             <div className="space-y-6">
               <div className="bg-surface-1 p-5 rounded-xl border border-border-subtle shadow-sm flex flex-wrap justify-between items-center gap-4">
@@ -2021,7 +2003,7 @@ export default function YOSDashboard() {
                     <span>Download {turnoverPeriod} report (.xlsx)</span>
                   </button>}
                   {can('module.turnover.export') && <button
-                    onClick={() => window.print()}
+                    onClick={() => printRecord('/export/turnover/'+selectedProjectId+'/period/'+turnoverPeriod+'/print?date='+reportingDate).catch(e=>setActionError(e.message))}
                     className="bg-brand hover:bg-brand text-on-brand font-semibold text-xs px-4 py-2.5 rounded-lg flex items-center gap-2 transition-all shadow-md"
                   >
                     <Printer className="w-4 h-4" />
@@ -2228,100 +2210,12 @@ export default function YOSDashboard() {
           {/* TAB 8: REQUISITIONS & MULTI-TIER APPROVALS */}
           {activeTab === 'approvals' && ![...generalFailures, ...projectFailures].some(issue => issue.panel === 'approvals') && (
             <div className="space-y-6">
-              <div className="bg-surface-1 p-5 rounded-xl border border-border-subtle shadow-sm flex justify-between items-center">
-                <div>
-                  <h3 className="font-semibold text-brand text-base">REQUISITIONS & AUTHORIZATION QUEUE</h3>
-                  <p className="text-xs text-text-2">
-                    Threshold-Based Conditional Routing with Strict SoD Enforcement (No Self-Approval)
-                  </p>
-                </div>
-                <span className="bg-surface-2 text-brand font-semibold px-3 py-1 rounded text-xs">
-                  Active User Clearance: Level {activeRole.level} ({activeRole.name})
-                </span>
-              </div>
-
-              <div className="space-y-3">
-                {requisitions.length === 0 && <p className="rounded-lg border border-border-subtle bg-surface-1 p-5 text-sm text-text-2">No requisitions are available for your account.</p>}
-                {requisitions.map((req: any) => {
-                  const reqStatus = req.currentStatus || req.status || 'SUBMITTED';
-                  const reqRef = req.referenceNo || req.requestNumber || req.id;
-                  const reqAmount = req.estimatedAmount ?? req.totalEstimatedCost ?? req.amount ?? 0;
-                  const reqTitle =
-                    req.justification ||
-                    req.title ||
-                    req.itemDescription ||
-                    req.items?.[0]?.description ||
-                    req.desc ||
-                    'Procurement Requisition';
-                  const reqTier = req.currentTierLevel
-                    ? `Level ${req.currentTierLevel}+ Required`
-                    : req.requiredTier || req.tier || 'Level 5+ Required';
-                  const reqBy =
-                    req.requestedBy?.fullName || (typeof req.requestedBy === 'string' ? req.requestedBy : 'Site Staff');
-
-                  return (
-                    <div
-                      key={req.id}
-                      className="bg-surface-1 p-4 rounded-xl border border-border-subtle shadow-sm flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 text-xs"
-                    >
-                      <div>
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <span className="font-semibold text-brand text-sm">{reqRef}</span>
-                          <span className="bg-surface-2 text-text-1 font-semibold px-2 py-0.5 rounded text-[10px]">
-                            {req.category}
-                          </span>
-                          <span className="bg-surface-2 text-warning font-semibold px-2 py-0.5 rounded text-[10px]">
-                            {reqTier}
-                          </span>
-                        </div>
-                        <div className="font-semibold text-text-1 mt-1">{reqTitle}</div>
-                        <div className="text-[11px] text-text-2 mt-0.5">
-                          Amount:{' '}
-                          <strong className="text-brand">ETB {reqAmount.toLocaleString()}</strong>
-                          {' '}| Requested By: {reqBy}
-                        </div>
-                      </div>
-
-                      <div className="flex items-center gap-2 self-end sm:self-center">
-                        <span
-                          className={`font-semibold px-2.5 py-1 rounded text-xs ${
-                            reqStatus === 'APPROVED'
-                              ? 'bg-surface-2 text-brand'
-                              : reqStatus === 'REJECTED'
-                              ? 'bg-surface-2 text-danger'
-                              : 'bg-surface-2 text-warning'
-                          }`}
-                        >
-                          {reqStatus}
-                        </span>
-
-                        {reqStatus !== 'APPROVED' && reqStatus !== 'REJECTED' && can('module.approvals.approve') && (
-                          <div className="flex gap-1.5 ml-2">
-                            <button
-                              onClick={() => { setApprovalRemarks(''); setApprovalConfirmation({ reqId: req.id, action: 'APPROVE' }); }}
-                              className="bg-brand hover:bg-brand text-on-brand font-semibold px-3 py-1.5 rounded transition-colors text-xs flex items-center gap-1 cursor-pointer"
-                            >
-                              <Check className="w-3.5 h-3.5" />
-                              <span>Approve</span>
-                            </button>
-                            <button
-                              onClick={() => { setApprovalRemarks(''); setApprovalConfirmation({ reqId: req.id, action: 'REJECT' }); }}
-                              className="bg-danger hover:bg-danger text-on-brand font-semibold px-3 py-1.5 rounded transition-colors text-xs flex items-center gap-1 cursor-pointer"
-                            >
-                              <X className="w-3.5 h-3.5" />
-                              <span>Reject</span>
-                            </button>
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
+              <RequestApprovalModule rows={requisitions} projectId={selectedProjectId} refresh={loadData}/>
             </div>
           )}
 
           {/* TAB 9: EMPLOYEE INCENTIVE STATEMENTS & APPROVALS */}
+          {activeTab === 'my_incentives' && <MyIncentives key={activeRole.username}/>}
           {activeTab === 'incentives' && (
             <IncentiveManagementModule activeRole={activeRole} selectedProjectId={selectedProjectId} />
           )}
@@ -2555,34 +2449,7 @@ export default function YOSDashboard() {
         </ModalOverlay>
       )}
 
-      {approvalConfirmation && (
-        <ModalOverlay className="fixed inset-0 z-[80] flex items-center justify-center bg-black/50 p-4">
-          <section role="alertdialog" aria-modal="true" aria-labelledby="requisition-confirmation-title" className="w-full max-w-md rounded-xl border border-border-subtle bg-surface-1 p-5 shadow-xl">
-            <h2 id="requisition-confirmation-title" className="text-base font-semibold text-brand">
-              {approvalConfirmation.action === 'APPROVE' ? 'Confirm requisition approval' : 'Confirm requisition rejection'}
-            </h2>
-            <p className="mt-2 text-sm text-text-2">
-              {approvalConfirmation.action === 'APPROVE'
-                ? 'Approving this request advances it to the next approval step or completes its route.'
-                : 'Rejecting this request returns it to the requester. Provide a reason for the audit trail.'}
-            </p>
-            <p className="my-2 font-semibold">{requisitions.find(r => r.id === approvalConfirmation.reqId)?.referenceNo || approvalConfirmation.reqId} ? ETB {(requisitions.find(r => r.id === approvalConfirmation.reqId)?.estimatedAmount ?? 0).toLocaleString()}</p>
-            {approvalConfirmation.action === 'REJECT' && (
-              <label className="mt-3 block text-xs font-semibold text-text-1">
-                Rejection reason
-                <textarea value={approvalRemarks} onChange={(event) => setApprovalRemarks(event.target.value)} rows={3} className="mt-1 w-full rounded-lg border border-border-strong bg-surface-1 p-2 text-sm font-normal" required />
-              </label>
-            )}
-            {actionError && <p role="alert" className="mt-3 rounded-lg border border-danger/30 bg-danger/5 p-2 text-xs text-danger">{actionError}</p>}
-            <div className="mt-5 flex justify-end gap-2">
-              <button type="button" disabled={isProcessingApproval} onClick={() => setApprovalConfirmation(null)} className="rounded-lg border border-border-strong px-3 py-2 text-xs font-semibold text-text-1 disabled:opacity-50">Cancel</button>
-              <button type="button" disabled={isProcessingApproval || (approvalConfirmation.action === 'REJECT' && !approvalRemarks.trim())} onClick={() => void handleApprovalAction(approvalConfirmation.reqId, approvalConfirmation.action, approvalRemarks)} className={`rounded-lg px-3 py-2 text-xs font-semibold text-on-brand disabled:opacity-50 ${approvalConfirmation.action === 'REJECT' ? 'bg-danger' : 'bg-brand'}`}>
-                {isProcessingApproval ? 'Processing…' : approvalConfirmation.action === 'APPROVE' ? 'Confirm approval' : 'Confirm rejection'}
-              </button>
-            </div>
-          </section>
-        </ModalOverlay>
-      )}
+
 
       {/* MODAL 2: REGISTER NEW GEOTECHNICAL PROJECT */}
       {showNewProjectModal && (
@@ -2603,6 +2470,10 @@ export default function YOSDashboard() {
 
             {creationError && <p role="alert" className="mt-3 text-danger">{creationError}</p>}
             <form onSubmit={handleCreateProjectSubmit} aria-busy={creating} className="mt-4 space-y-3 text-xs">
+              <label className="grid gap-1">Project category<select value={newProjectForm.category} onChange={e=>setNewProjectForm({...newProjectForm,category:e.target.value})}>{['FOUNDATION','SHORING','SOIL_NAILING','MICRO_PILING','GENERAL'].map(v=><option key={v}>{v}</option>)}</select></label>
+              <label className="grid gap-1">Assign equipment<select multiple value={newProjectForm.equipmentIds} onChange={e=>setNewProjectForm({...newProjectForm,equipmentIds:Array.from(e.target.selectedOptions,o=>o.value)})}>{fleetList.map(asset=><option value={asset.id} key={asset.id}>{asset.assetCode} / {asset.modelName}</option>)}</select></label>
+              <div className="flex gap-2">{(['latitude','longitude'] as const).map(k=><label key={k} className="grid capitalize">{k}<input type="number" step="any" value={newProjectForm[k]} onChange={e=>setNewProjectForm({...newProjectForm,[k]:e.target.value})}/></label>)}</div>
+
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label htmlFor="page-field-1" className="font-semibold text-text-1 block mb-1">Project Code:</label>

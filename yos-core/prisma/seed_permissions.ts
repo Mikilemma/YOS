@@ -36,6 +36,10 @@ async function main() {
 
   // ---- Permission catalogue (§4.3) ----
   const moduleDefinitions = [
+    { id: 'design', name: 'Design Engineering', actions: ['view'] },
+    { id: 'estimation', name: 'Tender & Estimation', actions: ['view'] },
+    { id: 'contracts', name: 'Contract Administration', actions: ['view'] },
+    { id: 'office_engineering', name: 'Office Engineering', actions: ['view'] },
     { id: 'executive', name: 'Executive Dashboard', actions: ['view'] },
     { id: 'civil', name: 'Civil Operations', actions: ['view', 'create', 'update', 'delete'] },
     { id: 'planning', name: 'Planning & S-Curves', actions: ['view', 'create', 'update', 'delete', 'approve'] },

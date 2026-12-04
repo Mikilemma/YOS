@@ -8,12 +8,15 @@ export interface QueuedDailyReport {
   error?: string;
 }
 
-const STORAGE_KEY = 'yos_offline_daily_reports';
+function storageKey() {
+  const user = JSON.parse(localStorage.getItem('yos_current_user') || 'null');
+  return user?.id ? 'yos_offline_daily_reports:'+user.id : '';
+}
 
 export function getOfflineReportsQueue(): QueuedDailyReport[] {
   if (typeof window === 'undefined') return [];
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = localStorage.getItem(storageKey());
     return raw ? JSON.parse(raw) : [];
   } catch (e) {
     console.error('Failed to read offline queue:', e);
@@ -24,9 +27,12 @@ export function getOfflineReportsQueue(): QueuedDailyReport[] {
 export function saveOfflineReportsQueue(queue: QueuedDailyReport[]): void {
   if (typeof window === 'undefined') return;
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(queue));
+    const key=storageKey();
+    if(!key) throw new Error('Sign in to save a report for synchronization.');
+    localStorage.setItem(key, JSON.stringify(queue));
+    window.dispatchEvent(new Event('yos-queue-updated'));
   } catch (e) {
-    console.error('Failed to save offline queue:', e);
+    throw new Error('Unable to save the offline report on this device.');
   }
 }
 
@@ -55,12 +61,16 @@ export async function syncOfflineReportsQueue(): Promise<{
 
   let successCount = 0;
   let failCount = 0;
+  const key=storageKey();
   const remainingQueue: QueuedDailyReport[] = [];
 
   for (const item of queue) {
+    if (storageKey()!==key) throw new Error('User changed during synchronization.');
     if (item.status === 'SYNCED') continue;
     try {
-      await submitDailyReport(item.data);
+      const result = await submitDailyReport(item.data);
+      if (!result.report?.id) throw new Error('The server has not confirmed this report.');
+      if(storageKey()!==key) throw new Error('User changed during synchronization.');
       successCount++;
     } catch (err: any) {
       failCount++;
@@ -72,6 +82,8 @@ export async function syncOfflineReportsQueue(): Promise<{
     }
   }
 
+  if(storageKey()!==key) throw new Error('User changed during synchronization.');
+  remainingQueue.push(...getOfflineReportsQueue().filter(r=>!queue.some(item=>item.id===r.id)));
   saveOfflineReportsQueue(remainingQueue);
   return { successCount, failCount, remainingQueue };
 }

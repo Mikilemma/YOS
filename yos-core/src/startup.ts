@@ -1,6 +1,8 @@
-import { execFileSync, execSync } from 'child_process';
-import { closeSync, existsSync, mkdirSync, openSync } from 'fs';
+import { execFileSync } from 'child_process';
+import { closeSync, existsSync, mkdirSync, openSync, mkdtempSync, readFileSync, writeFileSync, unlinkSync, rmdirSync } from 'fs';
 import path from 'path';
+import os from 'os';
+import {ensureFunctionalCatalog} from './functional-catalog';
 import { getDatabaseUrl } from './database-url';
 
 export async function initializeDatabase() {
@@ -24,11 +26,16 @@ export async function initializeDatabase() {
 
     // Push schema
     console.log('[STARTUP] Pushing Prisma schema...');
-    execSync('npx prisma db push --skip-generate', { 
-      stdio: 'inherit',
-      cwd: process.cwd(),
-      env: { ...process.env, DATABASE_URL: getDatabaseUrl() }
-    });
+    const directory=mkdtempSync(path.join(os.tmpdir(),'yos-schema-'));
+    const schema=path.join(directory,'schema.prisma');
+    try {
+      const template=readFileSync(path.resolve('prisma/schema.prisma'),'utf8');
+      writeFileSync(schema,template.replace(/url\s*=\s*"file:\.\/yos_dev\.db"/,'url = env("DATABASE_URL")'));
+      execFileSync(process.execPath,[require.resolve('prisma/build/index.js'),'db','push','--schema',schema,'--skip-generate'],{stdio:'inherit',env:{...process.env,DATABASE_URL:dbUrl}});
+    } finally {
+      if(existsSync(schema))unlinkSync(schema);
+      rmdirSync(directory);
+    }
     console.log('[STARTUP] Schema pushed successfully');
 
     // Check if admin user exists
@@ -56,6 +63,7 @@ export async function initializeDatabase() {
       } else {
         console.log('[STARTUP] Admin user already exists, skipping seed');
       }
+      await ensureFunctionalCatalog(prisma);
     } finally {
       await prisma.$disconnect();
     }

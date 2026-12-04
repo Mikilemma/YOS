@@ -5,6 +5,7 @@ import ModalOverlay from './ModalOverlay';
 import React, { useEffect, useMemo, useState } from 'react';
 import { AlertCircle, Check, Trash2 } from 'lucide-react';
 import ApprovalProgress from './ApprovalProgress';
+import { printRecord, projectData } from '../lib/api';
 import { useAuth } from '../lib/authContext';
 import {
   fetchIncentiveStatements,
@@ -20,6 +21,7 @@ type IncentiveEmployee = {
   role: { roleName: string };
 };
 
+const appraisalWeights: Record<string, number> = { productivity: 35, schedule: 20, quality: 15, hse: 15, equipmentCare: 10, attendance: 5 };
 type IncentiveStatement = {
   id: string;
   createdAt: string;
@@ -35,6 +37,9 @@ type IncentiveStatement = {
   appraisalRecorded: boolean;
   appraisalAmount: number;
   totalPayable: number;
+  isSpecialTaskforce: boolean;
+  isDisqualified:boolean;
+  disqualificationReason?:string;
   paymentReference?: string | null;
   paidAt?: string | null;
   status: string;
@@ -95,10 +100,10 @@ export default function IncentiveManagementModule({
   activeRole,
   selectedProjectId,
 }: IncentiveManagementModuleProps) {
-  const { permissions } = useAuth();
+  const { permissions,role } = useAuth();
   const canApprove = permissions.includes('module.incentives.approve');
   const [statements, setStatements] = useState<IncentiveStatement[]>([]);
-  const [appraisalScores, setAppraisalScores] = useState<Record<string, string>>({});
+  const [appraisalScores, setAppraisalScores] = useState<Record<string, Record<string,string>>>({});
   const [remarks, setRemarks] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -203,7 +208,7 @@ export default function IncentiveManagementModule({
       setError('Enter a reason before rejecting a statement.');
       return;
     }
-    const appraisalScore = appraisalScores[statement.id];
+    const scores = appraisalScores[statement.id] || {};
     if (action === 'APPROVE' && !statement.appraisalRecorded) {
       const inst = statement.approvalInstances[0];
       const eligible = inst?.route.steps.filter(
@@ -211,9 +216,8 @@ export default function IncentiveManagementModule({
       ) || [];
       const isFirstEligible = !!inst && inst.currentStep === eligible[0]?.stepNo;
       if (isFirstEligible) {
-        if (appraisalScore === undefined || appraisalScore === '' ||
-          !Number.isFinite(Number(appraisalScore)) || Number(appraisalScore) < 0 || Number(appraisalScore) > 100) {
-          setError('The first approver must enter an appraisal score between 0 and 100.');
+        if (Object.keys(appraisalWeights).some(key => !scores[key]?.trim() || !Number.isFinite(Number(scores[key])) || Number(scores[key]) < 0 || Number(scores[key]) > 100)) {
+          setError('Enter all six appraisal scores between 0 and 100.');
           return;
         }
       }
@@ -231,7 +235,7 @@ export default function IncentiveManagementModule({
         statement.id,
         action,
         note,
-        appraisalScore === undefined || appraisalScore === '' ? undefined : Number(appraisalScore)
+        Object.fromEntries(Object.entries(scores).map(([key, value]) => [key, Number(value)]))
       );
       setPendingConfirmation(null);
       setFeedback(action === 'APPROVE' ? 'Approval recorded and route advanced.' : 'Statement rejected.');
@@ -421,6 +425,14 @@ export default function IncentiveManagementModule({
                     </div>
                   )}
 
+                  {statement.isSpecialTaskforce && <p>Special task force ? 2? payment</p>}
+                  {statement.isDisqualified && <p>Disqualified ? {statement.disqualificationReason}</p>}
+                  {canApprove && (role?.hierarchyLevel ?? 0)>=3 && role?.id!==statement.employeeId && ['SUBMITTED','UNDER_REVIEW'].includes(statement.status) && <details><summary>Statement adjustments</summary><form className="grid gap-2" onSubmit={async e=>{
+                    e.preventDefault();const f=new FormData(e.currentTarget);setSaving(true);setError(null);setFeedback(null);
+                    try{await projectData('/incentives/'+statement.id+'/adjustment',{action:f.get('action'),reason:f.get('reason')},'PATCH');setFeedback('Statement adjustment recorded.');await loadStatements()}catch(e:any){setError(e.message)}finally{setSaving(false)}
+                  }}><label>Decision <select name="action"><option value="DISQUALIFY">Disqualify and set payable to zero</option>{role?.roleName==='MANAGING_DIRECTOR' && <option value={statement.isSpecialTaskforce?'REMOVE_TASKFORCE':'ASSIGN_TASKFORCE'}>{statement.isSpecialTaskforce?'Remove task force membership (1?)':'Approve special task force membership (2?)'}</option>}</select></label>
+                  <label>Decision reason and verification reference <textarea required name="reason"/></label><button disabled={saving}>Confirm adjustment</button></form></details>}
+                  <button type="button" className="underline" onClick={()=>printRecord('/export/incentive/'+statement.id+'/pdf').catch(e=>setError(e.message))}>Print statement</button>
                   {isAssignedApprover && (
                     <div className="grid gap-2 rounded-xl bg-bg p-3 md:grid-cols-[minmax(0,1fr)_160px_auto_auto]">
                       <input
@@ -431,20 +443,12 @@ export default function IncentiveManagementModule({
                         className="min-w-0 rounded-lg border border-border-strong p-2 text-xs"
                       />
                       {needsAppraisal ? (
-                        <label className="text-[10px] font-semibold text-text-2">
-                          Supervisor appraisal (%)
-                          <input
-                            type="number"
-                            min="0"
-                            max="100"
-                            value={appraisalScores[statement.id] || ''}
-                            onChange={(event) => setAppraisalScores((current) => ({
-                              ...current,
-                              [statement.id]: event.target.value,
-                            }))}
-                            className="mt-1 w-full rounded-lg border border-border-strong p-2 text-xs"
-                          />
-                        </label>
+                        <fieldset className="grid grid-cols-2 gap-2 md:col-span-3"><legend>Supervisor appraisal</legend>
+                          {Object.entries(appraisalWeights).map(([key,weight]) => <label key={key} className="grid text-xs capitalize">{key === 'equipmentCare' ? 'Equipment care' : key} ({weight}%)
+                            <input type="number" min="0" max="100" value={appraisalScores[statement.id]?.[key] ?? ''} className="rounded border p-2"
+                              onChange={event => { const value = event.target.value; setAppraisalScores(current => ({...current, [statement.id]: {...current[statement.id], [key]: value}})); }} />
+                          </label>)}
+                        </fieldset>
                       ) : (
                         <span className="self-center text-[10px] text-text-2">
                           {isFinalStep ? 'Final approval step' : 'Approval advances to next role'}

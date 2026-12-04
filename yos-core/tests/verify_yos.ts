@@ -41,7 +41,7 @@ async function runVerification() {
   console.log('[PASS] Scoped permission grants require a matching scope value.');
 
   const [siteDiaryAccess, foremanBudgetAccess, pmApprovalAccess, siteEngineerApprovalAccess] = await Promise.all([
-    PermissionService.hasPermission(siteEng.roleId, 'module.daily_report.view', 'COMPANY'),
+    PermissionService.hasPermission(siteEng.roleId, 'module.daily_report.view', 'PROJECT', project.id),
     PermissionService.hasPermission(foreman.roleId, 'module.budget.view', 'COMPANY'),
     PermissionService.hasPermission(pm.roleId, 'module.approvals.approve', 'COMPANY'),
     PermissionService.hasPermission(siteEng.roleId, 'module.approvals.approve', 'COMPANY'),

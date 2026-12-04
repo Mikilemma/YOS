@@ -2,6 +2,8 @@ import prisma from '../prisma';
 import { logAudit } from '../middleware/auth';
 
 export interface CreateProjectDTO {
+  category?: string;
+  equipmentIds?: string[];
   projectCode: string;
   projectName: string;
   clientName: string;
@@ -23,8 +25,16 @@ export class ProjectService {
       throw new Error(`Project with code ${data.projectCode} already exists`);
     }
 
-    const project = await prisma.project.create({
+    const category = data.category ?? 'FOUNDATION';
+    if (!['FOUNDATION','SHORING','SOIL_NAILING','MICRO_PILING','GENERAL'].includes(category)) throw new Error('Invalid project category.');
+    const ids = data.equipmentIds ?? [];
+    if (!Array.isArray(ids) || ids.some(id=>typeof id!=='string') || ids.length !== new Set(ids).size) throw new Error('Invalid equipment selection.');
+    if ((data.latitude == null) !== (data.longitude == null) || (data.latitude != null && (!Number.isFinite(data.latitude) || Math.abs(data.latitude)>90 || !Number.isFinite(data.longitude) || Math.abs(data.longitude!)>180))) throw new Error('Enter a valid latitude and longitude together.');
+    const project = await prisma.$transaction(async tx => {
+      if (ids.length && await tx.equipmentAllocation.count({where:{equipmentId:{in:ids},status:{in:['SCHEDULED','ACTIVE']}}})) throw new Error('Selected equipment is already assigned. Use the transfer workflow.');
+      const project = await tx.project.create({
       data: {
+        category,
         projectCode: data.projectCode,
         projectName: data.projectName,
         clientName: data.clientName,
@@ -38,6 +48,9 @@ export class ProjectService {
       },
     });
 
+      if (ids.length) await tx.equipmentAllocation.createMany({data:ids.map(equipmentId=>({projectId:project.id,equipmentId,startDate:project.startDate,status:project.startDate>new Date()?'SCHEDULED':'ACTIVE'}))});
+      return project;
+    });
     await logAudit(createdByUserId, 'CREATE', 'Project', project.id, null, project);
     return project;
   }

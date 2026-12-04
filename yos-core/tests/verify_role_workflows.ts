@@ -1128,7 +1128,7 @@ async function main() {
     const supervised = await expectStatus(
       await api('PATCH', `/api/incentives/${statementId}/approval`, managerToken, {
         action: 'APPROVE',
-        appraisalScorePercent: 80,
+        performanceBreakdown: { productivity: 80, schedule: 80, quality: 80, hse: 80, equipmentCare: 80, attendance: 80 },
       }),
       200,
       'Incentive approval'
@@ -1185,7 +1185,7 @@ async function main() {
     const stepOne = await expectStatus(
       await api('PATCH', `/api/incentives/${secondStatementId}/approval`, managerToken, {
         action: 'APPROVE',
-        appraisalScorePercent: 75,
+        performanceBreakdown: { productivity: 75, schedule: 75, quality: 75, hse: 75, equipmentCare: 75, attendance: 75 },
       }),
       200,
       'First incentive step'
@@ -1419,7 +1419,7 @@ async function main() {
     );
     assert(!reportQueueAfterApproval.reports.some((report: any) => report.id === engineerReportId), 'Approved report must leave the report queue while its incentive has a separate approval instance');
     const statementApprovalStep = await expectStatus(
-      await api('PATCH', `/api/incentives/${generatedStatementId}/approval`, managerToken, { action: 'APPROVE', appraisalScorePercent: 80 }),
+      await api('PATCH', `/api/incentives/${generatedStatementId}/approval`, managerToken, { action: 'APPROVE', performanceBreakdown: { productivity: 80, schedule: 80, quality: 80, hse: 80, equipmentCare: 80, attendance: 80 } }),
       200,
       'Project Manager incentive appraisal'
     );
@@ -1471,7 +1471,7 @@ async function main() {
     const amendmentSupervisorApproval = await expectStatus(
       await api('PATCH', `/api/incentives/${amendmentStatementId}/approval`, managerToken, {
         action: 'APPROVE',
-        appraisalScorePercent: 80,
+        performanceBreakdown: { productivity: 80, schedule: 80, quality: 80, hse: 80, equipmentCare: 80, attendance: 80 },
       }),
       200,
       'Amendment supervisor approval'

@@ -258,7 +258,7 @@ export class PermissionService {
   ): Promise<EffectiveAccess> {
     const grants = await this.resolveGrants(roleId);
     const equivalentKeys = this.equivalentPermissionKeys(permissionKey);
-    const grant = grants.find(
+    let grant = grants.find(
       (g) =>
         equivalentKeys.includes(g.key) &&
         g.granted &&
@@ -269,10 +269,23 @@ export class PermissionService {
     // even without a role grant. Checked first so delegated users aren't blocked
     // by a missing grant.
     if (!grant) {
-      const delegated = await this.hasActiveDelegation(userId, permissionKey);
-      if (delegated) {
-        return { allowed: true, scope: 'COMPANY', scopeValue: null, matchedGrant: null };
+      const now=new Date();
+      const delegations=await prisma.delegation.findMany({where:{toUserId:userId,fromUser:{isActive:true},scope:{in:[...equivalentKeys,'ALL']},startsAt:{lte:now},endsAt:{gte:now}},include:{fromUser:{include:{department:true,assignments:{where:{isActive:true}}}}}});
+      for(const delegation of delegations){
+        const principal=delegation.fromUser;
+        const principalGrants=await this.resolveGrants(principal.roleId);
+        grant=principalGrants.find(g=>{
+          if(!equivalentKeys.includes(g.key) || !this.grantCoversScope(g,scopeType,scopeValue))return false;
+          if(g.scopeType==='COMPANY')return true;
+          if(g.scopeType==='OWN')return scopeValue===principal.id;
+          if(g.scopeType==='DEPARTMENT')return scopeValue===(g.scopeValue || principal.departmentId);
+          if(g.scopeType==='WING')return scopeValue===(g.scopeValue || principal.department.wing);
+          return principal.assignments.some(a=>a.projectId===scopeValue);
+        });
+        if(grant) break;
       }
+    }
+    if (!grant) {
       return {
         allowed: false,
         reason: `No permission grant for key "${permissionKey}" on role ${roleId}`,
@@ -492,7 +505,8 @@ export class PermissionService {
     const row = await prisma.delegation.findFirst({
       where: {
         toUserId: userId,
-        scope: { contains: permissionKey },
+        scope: { in: [...this.equivalentPermissionKeys(permissionKey),'ALL'] },
+        fromUser:{isActive:true},
         startsAt: { lte: now },
         endsAt: { gte: now },
       },
@@ -509,6 +523,13 @@ export class PermissionService {
     reason?: string;
     approvedById?: string;
   }) {
+    const startsAt=new Date(data.startsAt),endsAt=new Date(data.endsAt);
+    if (!Number.isFinite(+startsAt) || !Number.isFinite(+endsAt) || startsAt>=endsAt) throw new Error('Choose an end date after the start date.');
+    if (data.fromUserId===data.toUserId) throw new Error('Choose two different employees.');
+    const users=await prisma.user.findMany({where:{id:{in:[data.fromUserId,data.toUserId]},isActive:true}});
+    const principal=users.find(u=>u.id===data.fromUserId);
+    if(users.length!==2 || !principal) throw new Error('Select two active employees.');
+    if(data.scope!=='ALL' && !await this.hasPermission(principal.roleId,data.scope))throw new Error('The delegating employee does not hold this permission.');
     return prisma.delegation.create({
       data: {
         fromUserId: data.fromUserId,

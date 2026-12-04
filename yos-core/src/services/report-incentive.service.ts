@@ -150,6 +150,7 @@ export class ReportIncentiveService {
         },
         include: { user: { include: { role: true } } },
       });
+      if (assignments.some(a=>!a.user.isIncentiveEligible)) throw new Error('A selected employee is ineligible for incentives');
       if (assignments.length !== entry.employees.length) {
         throw new Error('One or more tagged employees are inactive or not assigned to this project');
       }
@@ -306,6 +307,7 @@ export class ReportIncentiveService {
 
     for (const [employeeId, empEntries] of byEmployee) {
       const employee = empEntries[0].user;
+      if (!employee.isIncentiveEligible) continue;
       const items = await buildItemData(empEntries);
       const directAmount = empEntries.reduce((sum, e) => sum + e.calculatedAmount, 0);
 
@@ -439,7 +441,7 @@ export class ReportIncentiveService {
         where: { id: employeeId },
         include: { role: true },
       });
-      if (!user) continue;
+      if (!user?.isIncentiveEligible) continue;
 
       const items = await buildItemData(empEntries);
       const directAmount = empEntries.reduce((sum, e) => sum + e.calculatedAmount, 0);
@@ -521,6 +523,7 @@ export class ReportIncentiveService {
         },
         include: { user: { include: { role: true } } },
       });
+      if (assignments.some(a=>!a.user.isIncentiveEligible)) throw new Error('A selected employee is ineligible for incentives');
       if (assignments.length !== entry.employees.length) {
         throw new Error('One or more tagged employees are inactive or not assigned to this project');
       }

@@ -111,7 +111,7 @@ async function main() {
 
     let submitterActionRejected = false;
     try {
-      await IncentiveWorkflowService.actOnStatement(statementId, siteEngineer.id, 'APPROVE', undefined, 90);
+      await IncentiveWorkflowService.actOnStatement(statementId, siteEngineer.id, 'APPROVE', undefined, { productivity: 90, schedule: 90, quality: 90, hse: 90, equipmentCare: 90, attendance: 90 });
     } catch (error) {
       submitterActionRejected = error instanceof Error && error.message.includes('cannot approve their own');
     }
@@ -133,7 +133,7 @@ async function main() {
     }
     assert(missingAppraisalRejected, 'The first approver must provide the documented appraisal');
 
-    await IncentiveWorkflowService.actOnStatement(statementId, projectManager.id, 'APPROVE', 'Appraisal confirmed', 80);
+    await IncentiveWorkflowService.actOnStatement(statementId, projectManager.id, 'APPROVE', 'Appraisal confirmed', { productivity: 80, schedule: 80, quality: 80, hse: 80, equipmentCare: 80, attendance: 80 });
     const afterSupervisor = await prisma.employeeIncentive.findUnique({
       where: { id: statementId },
       include: { approvalInstances: true },

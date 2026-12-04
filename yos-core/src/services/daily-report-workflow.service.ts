@@ -10,6 +10,12 @@ type RouteWithSteps = Prisma.ApprovalRouteGetPayload<{
 }>;
 
 export class DailyReportWorkflowService {
+  static async mechanicalRoute(projectId:string) {
+    const routes=await prisma.approvalRoute.findMany({where:{category:'MECHANICAL_REPORT',active:true,departmentId:null,wing:null,OR:[{projectId},{projectId:null}]},include:{steps:{orderBy:{stepNo:'asc'}}},orderBy:[{priority:'desc'},{version:'desc'}]});
+    const route=routes.sort((a,b)=>b.priority-a.priority || Number(!!b.projectId)-Number(!!a.projectId) || b.version-a.version)[0];
+    if(!route?.steps.length || route.steps.some(s=>s.mode!=='SEQUENTIAL'))throw new Error('Configure a sequential Mechanical Report route for this project.');
+    return route;
+  }
   static async ensureDefaultRoute(projectId: string): Promise<RouteWithSteps> {
     const activeRoute = await prisma.approvalRoute.findFirst({
       where: { projectId, category: 'DAILY_REPORT', active: true },
