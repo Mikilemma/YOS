@@ -72,9 +72,6 @@ export async function checkApiHealth(base: string, timeoutMs = 8000): Promise<Ap
     const res = await fetch(url, { signal: controller.signal, cache: 'no-store' });
     const latencyMs = Date.now() - startedAt;
     const body = await res.json().catch(() => ({} as any));
-    if (!res.ok) {
-      throw new Error(body?.error || `The server answered with HTTP ${res.status}.`);
-    }
     return {
       url,
       status: res.status,
@@ -107,29 +104,143 @@ function authHeaders(headers: Record<string, string> = {}) {
   return headers;
 }
 
-function apiFetch(url: string, options: RequestInit = {}) {
+export type ApiErrorKind =
+  | 'auth'
+  | 'permission'
+  | 'validation'
+  | 'not-found'
+  | 'conflict'
+  | 'server'
+  | 'network'
+  | 'timeout'
+  | 'client';
+
+/** Typed failure from the API layer so callers can react to the class of error. */
+export class ApiError extends Error {
+  readonly status: number;
+  readonly kind: ApiErrorKind;
+
+  constructor(message: string, status: number, kind: ApiErrorKind) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+    this.kind = kind;
+  }
+}
+
+const READ_TIMEOUT_MS = 15_000;
+const WRITE_TIMEOUT_MS = 30_000;
+const SESSION_NOTICE_KEY = 'yos_session_notice';
+
+function kindFor(status: number): ApiErrorKind {
+  if (status === 401) return 'auth';
+  if (status === 403) return 'permission';
+  if (status === 404) return 'not-found';
+  if (status === 409) return 'conflict';
+  if (status === 400 || status === 413 || status === 422) return 'validation';
+  if (status >= 500) return 'server';
+  return 'client';
+}
+
+// An expired token used to leave the portal "signed in" with empty panels.
+// End the session once, remember why, and let the sign-in screen explain it.
+let endingSession = false;
+function endSession() {
+  if (endingSession || typeof window === 'undefined') return;
+  endingSession = true;
+  try {
+    localStorage.removeItem('yos_jwt_token');
+    localStorage.removeItem('yos_current_user');
+    sessionStorage.setItem(
+      SESSION_NOTICE_KEY,
+      'Your session expired. Sign in again to continue. Nothing you had already submitted was lost.'
+    );
+  } catch {
+    // Storage can be blocked; the reload below still returns to sign-in.
+  }
+  window.location.assign('/');
+}
+
+async function apiFetch(url: string, options: RequestInit = {}) {
   const headers = authHeaders({ ...(options.headers as Record<string, string> | undefined) });
-  return fetch(url, { ...options, headers });
+  const method = (options.method || 'GET').toUpperCase();
+  const isWrite = method !== 'GET' && method !== 'HEAD';
+  const timeoutMs = isWrite ? WRITE_TIMEOUT_MS : READ_TIMEOUT_MS;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+  let res: Response;
+  try {
+    res = await fetch(url, { ...options, headers, signal: options.signal ?? controller.signal });
+  } catch (error: unknown) {
+    if ((error as { name?: string })?.name === 'AbortError') {
+      throw new ApiError(
+        `The server did not answer within ${Math.round(timeoutMs / 1000)} seconds. Check your connection, then retry.`,
+        0,
+        'timeout'
+      );
+    }
+    throw new ApiError('Could not reach the server. Check your connection, then retry.', 0, 'network');
+  } finally {
+    clearTimeout(timer);
+  }
+
+  if (res.ok) return res;
+
+  const body = await res.json().catch(() => null as { error?: unknown; message?: unknown } | null);
+  const serverMessage =
+    typeof body?.error === 'string'
+      ? body.error
+      : typeof (body?.error as { message?: unknown } | undefined)?.message === 'string'
+        ? String((body?.error as { message?: string }).message)
+        : typeof body?.message === 'string'
+          ? body.message
+          : '';
+  const isLoginRequest = /\/auth\/login$/i.test(url.split('?')[0]);
+  const hasSession = typeof window !== 'undefined' && !!localStorage.getItem('yos_jwt_token');
+
+  // The API historically answered an expired token with 403 "Invalid or
+  // expired token"; accept that wording too so older servers behave.
+  const expiredToken = res.status === 401 || (res.status === 403 && /invalid or expired token/i.test(serverMessage));
+  if (expiredToken && hasSession && !isLoginRequest) {
+    endSession();
+    throw new ApiError('Your session expired. Sign in again to continue.', res.status, 'auth');
+  }
+
+  if (res.status >= 500) {
+    // Never surface SQL/Prisma/path details to the operator.
+    throw new ApiError(
+      'Something went wrong on our side. Try again, or contact the administrator if it keeps happening.',
+      res.status,
+      'server'
+    );
+  }
+
+  const fallback: Record<number, string> = {
+    401: 'Username or password is incorrect.',
+    403: 'Your role does not have permission to do that.',
+    404: 'That record could not be found. It may have been removed.',
+    409: 'This conflicts with a more recent change. Refresh and try again.',
+    413: 'That file is larger than the server allows.',
+  };
+
+  throw new ApiError(serverMessage || fallback[res.status] || 'The request could not be completed.', res.status, kindFor(res.status));
 }
 
 export async function fetchProjects() {
   const res = await apiFetch(`${API_BASE}/projects`, { cache: 'no-store' });
-  if (!res.ok) throw new Error('Failed to fetch projects');
   return res.json();
 }
 
 export async function fetchProjectEmployees(projectId: string) {
   const res = await apiFetch(`${API_BASE}/projects/${encodeURIComponent(projectId)}/employees`, { cache: 'no-store' });
-  if (!res.ok) throw new Error('Failed to fetch employees assigned to this project');
   return res.json();
 }
 
 export async function diaryCatalogApi(projectId: string, reviewId = '', body?: object) {
   const path = '/projects/' + encodeURIComponent(projectId) + '/diary-catalog' + (reviewId ? '/' + encodeURIComponent(reviewId) + '/review' : '');
   const res = await apiFetch(API_BASE + path, body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : { cache: 'no-store' });
-  const result = await res.json();
-  if (!res.ok) throw new Error(result.error || 'Unable to load project catalog.');
-  return result;
+  return res.json();
 }
 
 export async function printRecord(path:string) {
@@ -138,7 +249,6 @@ export async function printRecord(path:string) {
   tab.opener=null;
   try {
     const r=await apiFetch(API_BASE+path);
-    if(!r.ok) throw new Error((await r.json()).error || 'Print unavailable.');
     const html=await r.text();
     tab.document.open(); tab.document.write(html); tab.document.close(); tab.focus(); tab.print();
   } catch(e) {tab.close();throw e;}
@@ -146,20 +256,16 @@ export async function printRecord(path:string) {
 
 export async function projectData(path: string, body?: object, method = 'POST') {
   const response = await apiFetch(API_BASE + path, body ? {method, headers: {'Content-Type':'application/json'}, body: JSON.stringify(body)} : {cache:'no-store'});
-  const result = await response.json();
-  if (!response.ok) throw new Error(result.error || 'Unable to load project data.');
-  return result;
+  return response.json();
 }
 
 export async function fetchFleet() {
   const res = await apiFetch(`${API_BASE}/fleet`, { cache: 'no-store' });
-  if (!res.ok) throw new Error('Failed to fetch fleet telemetry');
   return res.json();
 }
 
 export async function fetchRequests() {
   const res = await apiFetch(`${API_BASE}/requests`, { cache: 'no-store' });
-  if (!res.ok) throw new Error('Failed to fetch requests');
   return res.json();
 }
 
@@ -171,10 +277,6 @@ export async function submitRequest(data: any, token?: string) {
     headers,
     body: JSON.stringify(data),
   });
-  if (!res.ok) {
-    const err = await res.json();
-    throw new Error(err.error || 'Failed to submit requisition');
-  }
   return res.json();
 }
 
@@ -184,16 +286,11 @@ export async function processRequestAction(requestId: string, action: string, re
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ action, remarks }),
   });
-  if (!res.ok) {
-    const err = await res.json();
-    throw new Error(err.error || 'Failed to process approval action');
-  }
   return res.json();
 }
 
 export async function fetchWeeklyTurnover(projectId: string, weekNumber: number, year?: number) {
   const res = await apiFetch(`${API_BASE}/turnover/${projectId}/week/${weekNumber}${year ? `?year=${year}` : ''}`, { cache: 'no-store' });
-  if (!res.ok) throw new Error('Failed to fetch weekly turnover');
   return res.json();
 }
 
@@ -206,19 +303,11 @@ export async function fetchPeriodTurnover(
     `${API_BASE}/turnover/${projectId}/period/${period}?date=${encodeURIComponent(date)}`,
     { cache: 'no-store' }
   );
-  if (!res.ok) {
-    const err = await res.json();
-    throw new Error(err.error || 'Failed to fetch turnover report');
-  }
   return res.json();
 }
 
 export async function fetchTurnoverRates(projectId: string) {
   const res = await apiFetch(`${API_BASE}/turnover/${projectId}/rates`, { cache: 'no-store' });
-  if (!res.ok) {
-    const err = await res.json();
-    throw new Error(err.error || 'Failed to fetch turnover rates');
-  }
   return res.json();
 }
 
@@ -229,10 +318,6 @@ export async function fetchTurnoverExpenses(
 ) {
   const query = new URLSearchParams({ period, date });
   const res = await apiFetch(`${API_BASE}/turnover/${projectId}/expenses?${query}`, { cache: 'no-store' });
-  if (!res.ok) {
-    const err = await res.json();
-    throw new Error(err.error || 'Failed to fetch turnover expenses');
-  }
   return res.json();
 }
 
@@ -245,10 +330,6 @@ export async function saveTurnoverRate(
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(rate),
   });
-  if (!res.ok) {
-    const err = await res.json();
-    throw new Error(err.error || 'Failed to save turnover rate');
-  }
   return res.json();
 }
 
@@ -268,28 +349,21 @@ export async function saveTurnoverExpense(
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(expense),
   });
-  if (!res.ok) {
-    const err = await res.json();
-    throw new Error(err.error || 'Failed to save turnover expense');
-  }
   return res.json();
 }
 
 export async function fetchPlanningWBS(projectId: string) {
   const res = await apiFetch(`${API_BASE}/planning/${projectId}/wbs`, { cache: 'no-store' });
-  if (!res.ok) throw new Error('Failed to fetch WBS activities');
   return res.json();
 }
 
 export async function fetchSCurve(projectId: string) {
   const res = await apiFetch(`${API_BASE}/planning/${projectId}/scurve`, { cache: 'no-store' });
-  if (!res.ok) throw new Error('Failed to fetch S-Curve forecast');
   return res.json();
 }
 
 export async function fetchBudget(projectId: string) {
   const res = await apiFetch(`${API_BASE}/budget/${projectId}`, { cache: 'no-store' });
-  if (!res.ok) throw new Error('Failed to fetch budget analytics');
   return res.json();
 }
 
@@ -299,10 +373,6 @@ export async function submitDailyReport(data: any) {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(data),
   });
-  if (!res.ok) {
-    const err = await res.json();
-    throw new Error(err.error || 'Failed to submit daily report');
-  }
   return res.json();
 }
 
@@ -368,7 +438,6 @@ export function uploadRequestAttachment(id:string,file:File) {
 }
 export async function downloadRequestAttachment(id:string, attachment:{id:string;fileName:string}) {
   const response=await apiFetch(API_BASE+'/requests/'+id+'/attachments/'+attachment.id);
-  if(!response.ok) throw new Error('Unable to download attachment.');
   const url=URL.createObjectURL(await response.blob());
   const link=document.createElement('a');link.href=url;link.download=attachment.fileName;link.click();
   setTimeout(()=>URL.revokeObjectURL(url),30000);
@@ -386,7 +455,6 @@ export async function uploadDailyReportAttachment(reportId: string, file: File, 
 export async function fetchRecentReports(projectId?: string) {
   const query = projectId ? `?projectId=${encodeURIComponent(projectId)}` : '';
   const res = await apiFetch(`${API_BASE}/reports/daily/recent${query}`, { cache: 'no-store' });
-  if (!res.ok) throw new Error('Failed to fetch recent reports');
   return res.json();
 }
 
@@ -407,16 +475,11 @@ export async function fetchManagedDailyReports(filters: ManagedDailyReportFilter
     if (value !== undefined && value !== '') query.set(key, String(value));
   });
   const res = await apiFetch(`${API_BASE}/reports/daily/recent?${query.toString()}`, { cache: 'no-store' });
-  if (!res.ok) {
-    const err = await res.json();
-    throw new Error(err.error || 'Failed to load managed daily reports');
-  }
   return res.json();
 }
 
 export async function fetchPendingDailyReports() {
   const res = await apiFetch(`${API_BASE}/reports/daily/pending`, { cache: 'no-store' });
-  if (!res.ok) throw new Error('Failed to fetch pending daily reports');
   return res.json();
 }
 
@@ -426,10 +489,6 @@ export async function updateDailyReportStatus(reportId: string, action: string, 
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ action, remarks }),
   });
-  if (!res.ok) {
-    const err = await res.json();
-    throw new Error(err.error || 'Failed to update daily report status');
-  }
   return res.json();
 }
 
@@ -438,13 +497,11 @@ export async function fetchDailyReportAnalytics(projectId: string) {
     `${API_BASE}/reports/daily/analytics?projectId=${encodeURIComponent(projectId)}`,
     { cache: 'no-store' }
   );
-  if (!res.ok) throw new Error('Failed to fetch daily report analytics');
   return res.json();
 }
 
 export async function fetchDailyReportRoutes() {
   const res = await apiFetch(`${API_BASE}/approvals/report-routes`, { cache: 'no-store' });
-  if (!res.ok) throw new Error('Failed to fetch daily report approval routes');
   return res.json();
 }
 
@@ -454,19 +511,11 @@ export async function saveDailyReportRoute(projectId: string, approverRoleIds: s
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ approverRoleIds }),
   });
-  if (!res.ok) {
-    const err = await res.json();
-    throw new Error(err.error || 'Failed to save daily report approval route');
-  }
   return res.json();
 }
 
 export async function fetchIncentiveStatements() {
   const res = await apiFetch(`${API_BASE}/incentives`, { cache: 'no-store' });
-  if (!res.ok) {
-    const err = await res.json();
-    throw new Error(err.error || 'Failed to load incentive statements');
-  }
   return res.json();
 }
 
@@ -481,10 +530,6 @@ export async function processIncentiveAction(
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ action, remarks, performanceBreakdown }),
   });
-  if (!res.ok) {
-    const err = await res.json();
-    throw new Error(err.error || 'Failed to process incentive approval');
-  }
   return res.json();
 }
 
@@ -496,10 +541,6 @@ export async function fetchApproverWarnings(
     `${API_BASE}/approvals/approver-warnings?projectId=${encodeURIComponent(projectId)}&category=${category}`,
     { cache: 'no-store' }
   );
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.error || 'Failed to fetch approver warnings');
-  }
   const { warnings } = (await res.json()) as { warnings?: Array<{ roleId: string; warning: string }> };
   return Object.fromEntries((warnings || []).map((entry) => [entry.roleId, entry.warning]));
 }
@@ -510,18 +551,10 @@ export async function recordIncentivePayment(statementId: string, paymentReferen
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ paymentReference }),
   });
-  if (!res.ok) {
-    const err = await res.json();
-    throw new Error(err.error || 'Failed to record incentive payment');
-  }
   return res.json();
 }
 export async function fetchIncentiveRoutes() {
   const res = await apiFetch(`${API_BASE}/approvals/incentive-routes`, { cache: 'no-store' });
-  if (!res.ok) {
-    const err = await res.json();
-    throw new Error(err.error || 'Failed to fetch incentive approval routes');
-  }
   return res.json();
 }
 
@@ -531,28 +564,21 @@ export async function saveIncentiveRoute(projectId: string, approverRoleIds: str
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ approverRoleIds }),
   });
-  if (!res.ok) {
-    const err = await res.json();
-    throw new Error(err.error || 'Failed to save incentive approval route');
-  }
   return res.json();
 }
 
 export async function fetchMaintenanceOverview() {
   const res = await apiFetch(`${API_BASE}/fleet/maintenance`, { cache: 'no-store' });
-  if (!res.ok) throw new Error('Failed to fetch fleet maintenance');
   return res.json();
 }
 
 export async function fetchJobCards() {
   const res = await apiFetch(`${API_BASE}/fleet/job-cards`, { cache: 'no-store' });
-  if (!res.ok) throw new Error('Failed to fetch workshop job cards');
   return res.json();
 }
 
 export async function fetchFleetMechanics() {
   const res = await apiFetch(`${API_BASE}/fleet/mechanics`, { cache: 'no-store' });
-  if (!res.ok) throw new Error('Failed to fetch active Mechanical department users');
   return res.json();
 }
 
@@ -562,7 +588,6 @@ export async function createJobCard(data: any) {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(data),
   });
-  if (!res.ok) throw new Error('Failed to create job card');
   return res.json();
 }
 
@@ -572,10 +597,6 @@ export async function updateJobCardStatus(id: string, status: 'IN_PROGRESS' | 'A
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ ...data, status }),
   });
-  if (!res.ok) {
-    const error = await res.json().catch(() => ({}));
-    throw new Error(error.error || 'Failed to update job card');
-  }
   return res.json();
 }
 
@@ -585,10 +606,6 @@ export async function loginUser(username: string, password: string) {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ username, password }),
   });
-  if (!res.ok) {
-    const err = await res.json();
-    throw new Error(err.error || 'Login failed');
-  }
   return res.json();
 }
 
@@ -598,10 +615,6 @@ export async function changeMyPassword(currentPassword: string, newPassword: str
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ currentPassword, newPassword }),
   });
-  if (!res.ok) {
-    const err = await res.json();
-    throw new Error(err.error || 'Failed to change password');
-  }
   return res.json();
 }
 
@@ -611,16 +624,11 @@ export async function createNewProject(data: any) {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(data),
   });
-  if (!res.ok) {
-    const err = await res.json();
-    throw new Error(err.error || 'Failed to create project');
-  }
   return res.json();
 }
 
 export async function fetchAuditLogs(limit: number = 30) {
   const res = await apiFetch(`${API_BASE}/audit-logs?limit=${limit}`, { cache: 'no-store' });
-  if (!res.ok) throw new Error('Failed to fetch audit logs');
   return res.json();
 }
 
@@ -629,22 +637,16 @@ export async function triggerDatabaseBackup() {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
   });
-  if (!res.ok) throw new Error('Failed to trigger database backup');
   return res.json();
 }
 
 export async function fetchDatabaseBackups() {
   const res = await apiFetch(`${API_BASE}/admin/backups`, { cache: 'no-store' });
-  if (!res.ok) throw new Error('Failed to fetch database backups');
   return res.json();
 }
 
 export async function fetchTurnoverWorkbook(projectId: string, weekNumber: number, year?: number) {
   const res = await apiFetch(`${API_BASE}/export/turnover/${projectId}/week/${weekNumber}/excel${year ? `?year=${year}` : ''}`);
-  if (!res.ok) {
-    const err = await res.json();
-    throw new Error(err.error || 'Failed to export weekly turnover');
-  }
   return res.blob();
 }
 
@@ -656,10 +658,6 @@ export async function fetchPeriodTurnoverWorkbook(
   const res = await apiFetch(
     `${API_BASE}/export/turnover/${projectId}/period/${period}/excel?date=${encodeURIComponent(date)}`
   );
-  if (!res.ok) {
-    const err = await res.json();
-    throw new Error(err.error || 'Failed to export turnover report');
-  }
   return res.blob();
 }
 
@@ -669,7 +667,6 @@ export async function fetchPeriodTurnoverWorkbook(
 
 export async function fetchBoreholes(projectId: string) {
   const res = await apiFetch(`${API_BASE}/geotechnical/${projectId}/boreholes`, { cache: 'no-store' });
-  if (!res.ok) throw new Error('Failed to fetch borehole logs');
   return res.json();
 }
 
@@ -679,13 +676,11 @@ export async function createBorehole(data: any) {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(data),
   });
-  if (!res.ok) throw new Error('Failed to create borehole log');
   return res.json();
 }
 
 export async function fetchAnchorTests(projectId: string) {
   const res = await apiFetch(`${API_BASE}/geotechnical/${projectId}/anchors`, { cache: 'no-store' });
-  if (!res.ok) throw new Error('Failed to fetch anchor tests');
   return res.json();
 }
 
@@ -695,7 +690,6 @@ export async function recordAnchorTest(data: any) {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(data),
   });
-  if (!res.ok) throw new Error('Failed to record anchor test');
   return res.json();
 }
 
@@ -705,7 +699,6 @@ export async function recordAnchorTest(data: any) {
 
 export async function fetchStoreItems() {
   const res = await apiFetch(`${API_BASE}/store/items`, { cache: 'no-store' });
-  if (!res.ok) throw new Error('Failed to fetch store inventory');
   return res.json();
 }
 
@@ -715,19 +708,16 @@ export async function recordStoreMovement(data: any) {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(data),
   });
-  if (!res.ok) throw new Error('Failed to record store movement');
   return res.json();
 }
 
 export async function fetchItemBinCard(itemId: string) {
   const res = await apiFetch(`${API_BASE}/store/items/${itemId}/bincard`, { cache: 'no-store' });
-  if (!res.ok) throw new Error('Failed to fetch bin card');
   return res.json();
 }
 
 export async function fetchReportIncentiveEntries(reportId: string) {
   const res = await apiFetch(`${API_BASE}/reports/${reportId}/incentive-entries`, { cache: 'no-store' });
-  if (!res.ok) throw new Error('Failed to fetch incentive entries');
   return res.json();
 }
 
@@ -737,16 +727,11 @@ export async function saveReportIncentiveEntries(reportId: string, entries: any[
     headers: authHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify({ entries }),
   });
-  if (!res.ok) {
-    const err = await res.json();
-    throw new Error(err.error || 'Failed to save incentive entries');
-  }
   return res.json();
 }
 
 export async function fetchNotifications() {
   const res = await apiFetch(`${API_BASE}/notifications`, { cache: 'no-store' });
-  if (!res.ok) throw new Error('Failed to fetch notifications');
   return res.json();
 }
 
@@ -755,7 +740,6 @@ export async function markNotificationRead(id: string) {
     method: 'PATCH',
     headers: authHeaders(),
   });
-  if (!res.ok) throw new Error('Failed to mark notification read');
   return res.json();
 }
 
@@ -764,7 +748,6 @@ export async function markAllNotificationsRead() {
     method: 'PATCH',
     headers: authHeaders(),
   });
-  if (!res.ok) throw new Error('Failed to mark all notifications read');
   return res.json();
 }
 
@@ -780,19 +763,16 @@ async function userManagementError(res: Response, fallback: string) {
 
 export async function fetchEmployeeDirectory() {
   const res = await apiFetch(`${API_BASE}/users/directory`, { cache: 'no-store' });
-  if (!res.ok) throw new Error('Failed to load employee directory');
   return res.json();
 }
 
 export async function fetchUsers() {
   const res = await apiFetch(`${API_BASE}/users`, { cache: 'no-store' });
-  if (!res.ok) throw await userManagementError(res, 'Could not load users');
   return res.json();
 }
 
 export async function fetchRoles() {
   const res = await apiFetch(`${API_BASE}/roles`, { cache: 'no-store' });
-  if (!res.ok) throw await userManagementError(res, 'Could not load roles');
   return res.json();
 }
 
@@ -802,9 +782,6 @@ export async function createRole(data: any) {
     headers: authHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify(data),
   });
-  if (!res.ok) {
-    throw await userManagementError(res, 'Could not create role');
-  }
   return res.json();
 }
 
@@ -814,9 +791,6 @@ export async function updateRole(id: string, data: any) {
     headers: authHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify(data),
   });
-  if (!res.ok) {
-    throw await userManagementError(res, 'Could not update role');
-  }
   return res.json();
 }
 
@@ -825,15 +799,11 @@ export async function deleteRole(id: string) {
     method: 'DELETE',
     headers: authHeaders(),
   });
-  if (!res.ok) {
-    throw await userManagementError(res, 'Could not delete role');
-  }
   return res.json();
 }
 
 export async function fetchDepartments() {
   const res = await apiFetch(`${API_BASE}/departments`, { cache: 'no-store' });
-  if (!res.ok) throw await userManagementError(res, 'Could not load departments');
   return res.json();
 }
 
@@ -843,9 +813,6 @@ export async function createNewUser(data: any) {
     headers: authHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify(data),
   });
-  if (!res.ok) {
-    throw await userManagementError(res, 'Could not create user');
-  }
   return res.json();
 }
 
@@ -855,9 +822,6 @@ export async function updateUser(id: string, data: any) {
     headers: authHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify(data),
   });
-  if (!res.ok) {
-    throw await userManagementError(res, 'Could not update user');
-  }
   return res.json();
 }
 
@@ -879,7 +843,6 @@ export async function toggleUserStatus(id: string) {
     method: 'PATCH',
     headers: authHeaders({ 'Content-Type': 'application/json' }),
   });
-  if (!res.ok) throw await userManagementError(res, 'Could not update account status');
   return res.json();
 }
 
@@ -889,9 +852,6 @@ export async function assignUserToProjects(userId: string, projectIds: string[],
     headers: authHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify({ projectIds, assignmentRole }),
   });
-  if (!res.ok) {
-    throw await userManagementError(res, 'Could not assign user to project sites');
-  }
   return res.json();
 }
 
@@ -904,24 +864,16 @@ export async function saveUserProjectAssignments(
     headers: authHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify({ assignments }),
   });
-  if (!res.ok) {
-    throw await userManagementError(res, 'Could not save project assignments');
-  }
   return res.json();
 }
 
 export async function fetchPermissionCatalog() {
   const res = await apiFetch(`${API_BASE}/permissions`, { cache: 'no-store' });
-  if (!res.ok) throw await userManagementError(res, 'Could not load the permission catalog');
   return res.json();
 }
 
 export async function fetchMyPermissions() {
   const res = await apiFetch(`${API_BASE}/auth/me/permissions`, { cache: 'no-store' });
-  if (!res.ok) {
-    const err = await res.json();
-    throw new Error(err.error || 'Failed to load your permissions');
-  }
   return res.json();
 }
 
@@ -930,7 +882,6 @@ export async function fetchRolePermissions(roleId: string) {
     cache: 'no-store',
     headers: authHeaders(),
   });
-  if (!res.ok) throw await userManagementError(res, 'Could not load role permissions');
   return res.json();
 }
 
@@ -940,7 +891,6 @@ export async function saveRolePermissions(roleId: string, grants: any[]) {
     headers: authHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify({ grants }),
   });
-  if (!res.ok) throw await userManagementError(res, 'Could not save role permissions');
   return res.json();
 }
 
@@ -949,7 +899,6 @@ export async function fetchFinancialLimits() {
     cache: 'no-store',
     headers: authHeaders(),
   });
-  if (!res.ok) throw await userManagementError(res, 'Could not load approval limits');
   return res.json();
 }
 
@@ -964,6 +913,5 @@ export async function setFinancialLimit(data: {
     headers: authHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify(data),
   });
-  if (!res.ok) throw await userManagementError(res, 'Could not save the approval limit');
   return res.json();
 }

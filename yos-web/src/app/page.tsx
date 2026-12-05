@@ -77,6 +77,7 @@ import DailyReportModule from '../components/DailyReportModule';
 import DashboardInsights from '../components/DashboardInsights';
 import PresentationWalkthrough from '../components/PresentationWalkthrough';
 import LoginPage from '../components/LoginPage';
+import NotificationBell from '../components/NotificationBell';
 import { useAuth } from '../lib/authContext';
 import {
   fetchProjects,
@@ -302,6 +303,16 @@ export default function YOSDashboard() {
       loadProjectSpecificData(selectedProjectId);
     }
   }, [selectedProjectId, isAuthenticated, permissionsReady, permissionError, reportingDate, turnoverPeriod]);
+
+  // Escape closes the phone navigation drawer.
+  useEffect(() => {
+    if (!mobileNavOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setMobileNavOpen(false);
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [mobileNavOpen]);
 
   // Load all core data
   const loadData = async () => {
@@ -891,9 +902,18 @@ export default function YOSDashboard() {
 
   return (
     <div className="flex min-h-dvh min-w-0 w-full overflow-hidden bg-bg font-sans">
+      <a
+        href="#dashboard-main"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[60] focus:rounded-lg focus:bg-brand focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-on-brand focus:outline-none focus:ring-2 focus:ring-on-brand"
+      >
+        Skip to main content
+      </a>
       {mobileNavOpen && <button type="button" aria-label="Close navigation" onClick={() => setMobileNavOpen(false)} className="fixed inset-0 z-30 bg-black/40 md:hidden" />}
       {/* SIDEBAR NAVIGATION */}
       <aside
+        aria-label="Main navigation"
+        aria-modal={mobileNavOpen ? true : undefined}
+        role={mobileNavOpen ? 'dialog' : undefined}
         className={`fixed inset-y-0 left-0 z-40 flex w-72 flex-shrink-0 flex-col justify-between border-r border-border-subtle bg-surface-1 text-text-1 shadow-sm transition-transform duration-300 ${mobileNavOpen ? 'translate-x-0' : '-translate-x-full'} md:relative md:z-auto md:translate-x-0 ${sidebarCollapsed ? 'md:w-20' : 'md:w-64'}`}
       >
         <div className="overflow-y-auto flex-1">
@@ -907,7 +927,7 @@ export default function YOSDashboard() {
               {!sidebarCollapsed && (
                 <div className="truncate">
                   <h1 className="text-sm font-semibold  text-brand">YAFRA</h1>
-                  <p className="text-[10px] font-semibold  r text-text-3">Operations</p>
+                  <p className="text-[10px] font-semibold uppercase tracking-wider text-text-3">Operations</p>
                 </div>
               )}
             </div>
@@ -937,7 +957,7 @@ export default function YOSDashboard() {
                     aria-label={`Toggle ${section.group} navigation`}
                     aria-expanded={expanded}
                     aria-controls={groupId}
-                    className={`flex w-full items-center rounded-lg text-[10px] font-semibold  r text-text-3 transition-colors hover:bg-bg hover:text-brand ${
+                    className={`flex w-full items-center rounded-lg text-[10px] font-semibold uppercase tracking-wider text-text-3 transition-colors hover:bg-bg hover:text-brand ${
                       sidebarCollapsed ? 'justify-center py-2' : 'justify-between px-3 py-2'
                     }`}
                   >
@@ -1056,11 +1076,34 @@ export default function YOSDashboard() {
                   {isOnline ? 'Online' : 'Offline'}
                 </span>
               </div>
+              {/* Phones hide the identity block in the top bar, so the account
+                  actions live here where the drawer footer is always reachable. */}
+              <div className="flex gap-1.5 pt-1">
+                <button
+                  type="button"
+                  onClick={() => { setShowPasswordModal(true); setPasswordError(null); setPasswordSuccess(null); setMobileNavOpen(false); }}
+                  className="flex flex-1 items-center justify-center gap-1 rounded-lg border border-border-strong bg-surface-2 px-2 py-1.5 text-[11px] font-semibold text-text-1 transition-colors hover:bg-selected"
+                >
+                  <KeyRound className="h-3.5 w-3.5" aria-hidden="true" />
+                  Password
+                </button>
+                <button
+                  type="button"
+                  onClick={logout}
+                  className="flex flex-1 items-center justify-center gap-1 rounded-lg border border-border-strong bg-surface-2 px-2 py-1.5 text-[11px] font-semibold text-danger transition-colors hover:bg-selected"
+                >
+                  <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
+                  Sign out
+                </button>
+              </div>
             </div>
           ) : (
             <div className="flex flex-col items-center gap-2" title={`${activeRole.name} · ${isOnline ? 'Online' : 'Offline'}`}>
               <UserCog className="h-4 w-4 text-brand" />
               <span className={`h-2 w-2 rounded-md ${isOnline ? 'bg-brand' : 'bg-danger'}`} />
+              <button type="button" onClick={logout} aria-label="Sign out" className="rounded-md p-1 text-danger hover:bg-surface-2">
+                <LogOut className="h-4 w-4" aria-hidden="true" />
+              </button>
             </div>
           )}
         </div>
@@ -1088,7 +1131,7 @@ export default function YOSDashboard() {
                   value={selectedProjectId}
                   onChange={(e) => changeSite(e.target.value)}
                   aria-label="Active project"
-                  className="w-full min-w-[120px] max-w-[220px] cursor-pointer rounded-lg border border-border-subtle bg-surface-1 px-2 py-1.5 text-xs font-semibold text-brand focus:outline-none focus:ring-2 focus:ring-brand sm:max-w-[300px] sm:px-3"
+                  className="w-full max-w-[220px] cursor-pointer truncate rounded-lg border border-border-subtle bg-surface-1 px-2 py-1.5 text-xs font-semibold text-brand focus:outline-none focus:ring-2 focus:ring-brand sm:max-w-[300px] sm:px-3"
                 >
                   <option value="">{projects.length ? 'Select project' : 'No projects available'}</option>
                   {projects.map((p) => (
@@ -1126,13 +1169,16 @@ export default function YOSDashboard() {
             <button
               onClick={loadData}
               title="Refresh live data from backend"
-              className="p-1.5 rounded-lg border border-border-subtle text-text-2 hover:bg-surface-2 transition-colors"
+              aria-label="Refresh live data from backend"
+              className="p-1.5 rounded-lg border border-border-subtle text-text-2 transition-colors hover:bg-surface-2 hover:text-brand"
             >
               <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
             </button>
 
-            {/* Signed-in identity above account actions */}
-            <div className="flex min-w-0 flex-col items-end gap-1 border-l border-border-subtle pl-2 sm:pl-3">
+            <NotificationBell />
+
+            {/* Signed-in identity above account actions (hidden on phones; the drawer footer carries it) */}
+            <div className="hidden min-w-0 flex-col items-end gap-1 border-l border-border-subtle pl-2 sm:flex sm:pl-3">
               <div className="flex max-w-44 items-center gap-1.5 truncate text-xs font-semibold text-brand sm:max-w-56" title={`${activeRole.name} (@${activeRole.username})`}>
                 <UserCog className="h-3.5 w-3.5 shrink-0 text-brand" />
                 <span className="truncate">{activeRole.name}</span>
@@ -1163,21 +1209,21 @@ export default function YOSDashboard() {
         {/* Global Sync Notification Banner */}
         {syncMessage && (
           <div className="bg-brand text-on-brand font-semibold text-xs py-2 px-6 flex justify-between items-center shadow-md animate-in fade-in">
-            <span role="status">{syncMessage}</span>
-            <button onClick={() => setSyncMessage(null)} className="text-on-brand hover:text-on-brand-muted">
-              <X className="w-3.5 h-3.5" />
+            <span role="status" aria-live="polite">{syncMessage}</span>
+            <button onClick={() => setSyncMessage(null)} aria-label="Dismiss notification" className="rounded p-1 text-on-brand hover:bg-on-brand-tint">
+              <X className="w-3.5 h-3.5" aria-hidden="true" />
             </button>
           </div>
         )}
         {actionError && (
-          <div role="alert" className="flex items-start justify-between gap-3 border-b border-danger/30 bg-danger/5 px-6 py-2 text-xs font-semibold text-danger">
+          <div role="alert" aria-live="assertive" className="flex items-start justify-between gap-3 border-b border-danger/30 bg-danger/5 px-6 py-2 text-xs font-semibold text-danger">
             <span>{actionError}</span>
             <button type="button" onClick={() => setActionError(null)} aria-label="Dismiss error" className="shrink-0 underline">Dismiss</button>
           </div>
         )}
 
         {/* MAIN BODY CONTAINER */}
-        <main className="min-w-0 flex-1 overflow-y-auto bg-bg p-3 pb-24 sm:p-6 md:pb-6">
+        <main id="dashboard-main" className="min-w-0 flex-1 overflow-y-auto bg-bg p-3 pb-24 sm:p-6 md:pb-6">
           {!permissionsReady && (
             <div role="status" className="mb-4 rounded-lg border border-border-strong bg-surface-2 p-3 text-sm text-text-1">
               Loading your role permissions…
@@ -1202,7 +1248,7 @@ export default function YOSDashboard() {
           {activeTab === 'executive' && (
             <div className="space-y-6">
               {/* Header Title & Date Banner */}
-              <div className="flex justify-between items-center bg-brand text-on-brand p-5 rounded-xl shadow-sm relative overflow-hidden">
+              <div className="relative flex flex-col items-start justify-between gap-4 overflow-hidden rounded-xl bg-brand p-5 text-on-brand shadow-sm sm:flex-row sm:items-center">
                 <div className="relative z-10">
                   <div className="flex items-center gap-2">
                     <span className="bg-on-brand-tint text-on-brand font-semibold px-2 py-0.5 rounded text-[10px]">
@@ -1212,12 +1258,12 @@ export default function YOSDashboard() {
                       Total Secured Sites: {projects.length} Projects
                     </span>
                   </div>
-                  <h3 className="text-xl font-semibold  mt-1">CENTRAL MANAGEMENT EXECUTIVE OVERVIEW</h3>
+                  <h3 className="mt-1 text-lg font-semibold sm:text-xl">CENTRAL MANAGEMENT EXECUTIVE OVERVIEW</h3>
                   <p className="text-xs text-on-brand-muted mt-1">
                     Synchronized Operational Intelligence Across Civil Projects & Mechanical Heavy Drilling Fleet
                   </p>
                 </div>
-                <div className="relative z-10 text-right text-xs">
+                <div className="relative z-10 text-left text-xs sm:text-right">
                   <span className="bg-on-brand-tint text-on-brand font-semibold px-2.5 py-1 rounded-md text-[10px]">
                     ● YOS v1.0 Production
                   </span>
@@ -1239,7 +1285,7 @@ export default function YOSDashboard() {
               </div>
 
               {/* 4 Stat Cards */}
-              <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
                 <div className="bg-surface-1 p-4 rounded-xl border border-border-subtle shadow-sm border-t border-brand">
                   <div className="text-xs font-semibold text-text-2  r">Active Site Portfolio</div>
                   <div className="text-2xl font-semibold text-brand mt-1">

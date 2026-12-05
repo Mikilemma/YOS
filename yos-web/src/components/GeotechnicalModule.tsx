@@ -14,6 +14,7 @@ import {
   Compass,
 } from 'lucide-react';
 import { fetchBoreholes, fetchAnchorTests } from '../lib/api';
+import { EmptyState, ErrorNotice, Skeleton } from './ui';
 
 interface GeotechnicalModuleProps {
   selectedProjectId: string;
@@ -58,16 +59,38 @@ export default function GeotechnicalModule({ selectedProjectId }: GeotechnicalMo
     }
   };
 
-  if (loading) return <p role="status">Loading geotechnical records?</p>;
+  if (loading) {
+    return (
+      <div className="space-y-6" role="status" aria-live="polite">
+        <span className="sr-only">Loading geotechnical records…</span>
+        <div className="rounded-2xl border border-border-subtle bg-surface-1 p-6">
+          <div className="h-4 w-40 animate-pulse rounded-md bg-surface-2" />
+          <div className="mt-3 h-6 w-80 max-w-full animate-pulse rounded-md bg-surface-2" />
+        </div>
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
+          <div className="rounded-2xl border border-border-subtle bg-surface-1 p-6">
+            <Skeleton lines={6} label="Loading borehole logs" />
+          </div>
+          <div className="rounded-2xl border border-border-subtle bg-surface-1 p-6 lg:col-span-2">
+            <Skeleton lines={8} label="Loading stratigraphy" />
+          </div>
+        </div>
+      </div>
+    );
+  }
   return (
     <div className="space-y-6">
-      {loadError && <div role="alert" className="rounded-xl border border-danger/30 bg-danger/5 p-3 text-sm text-danger">Could not load geotechnical records: {loadError} <button type="button" onClick={() => selectedProjectId && void loadGeotechData(selectedProjectId)} className="ml-2 font-semibold underline">Retry</button></div>}
+      {loadError && (
+        <ErrorNotice
+          message={`Could not load geotechnical records: ${loadError}`}
+          onRetry={() => selectedProjectId && void loadGeotechData(selectedProjectId)}
+        />
+      )}
       {/* Top Banner */}
-      <div className="bg-brand border border-border-strong rounded-2xl p-6 text-on-brand flex flex-col md:flex-row md:items-center justify-between gap-4 shadow-xl">
+      <div className="flex flex-col justify-between gap-4 rounded-2xl border border-border-strong bg-brand p-6 text-on-brand shadow-[var(--shadow-1)] md:flex-row md:items-center">
         <div>
           <div className="flex items-center gap-2">
-
-            <span className="text-xs text-text-3">Site investigations</span>
+            <span className="text-xs font-medium text-on-brand-muted">Site investigations</span>
           </div>
           <h2 className="text-xl font-semibold text-on-brand mt-1">Geotechnical Stratigraphy & Ground Anchor Testing</h2>
           <p className="text-xs text-text-2 mt-1 max-w-2xl">
@@ -81,8 +104,8 @@ export default function GeotechnicalModule({ selectedProjectId }: GeotechnicalMo
             onClick={() => setSubTab('stratigraphy')}
             className={`flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold transition-all ${
               subTab === 'stratigraphy'
-                ? 'bg-brand text-on-brand shadow-md font-semibold'
-                : 'text-text-2 hover:text-on-brand'
+                ? 'bg-on-brand-tint font-semibold text-on-brand ring-1 ring-on-brand-muted'
+                : 'text-on-brand-muted hover:bg-on-brand-tint hover:text-on-brand'
             }`}
           >
             <Layers className="w-4 h-4" />
@@ -92,8 +115,8 @@ export default function GeotechnicalModule({ selectedProjectId }: GeotechnicalMo
             onClick={() => setSubTab('anchortests')}
             className={`flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-semibold transition-all ${
               subTab === 'anchortests'
-                ? 'bg-brand text-on-brand shadow-md font-semibold'
-                : 'text-text-2 hover:text-on-brand'
+                ? 'bg-on-brand-tint font-semibold text-on-brand ring-1 ring-on-brand-muted'
+                : 'text-on-brand-muted hover:bg-on-brand-tint hover:text-on-brand'
             }`}
           >
             <Activity className="w-4 h-4" />
@@ -117,6 +140,13 @@ export default function GeotechnicalModule({ selectedProjectId }: GeotechnicalMo
             </div>
 
             <div className="space-y-2">
+              {boreholes.length === 0 && (
+                <EmptyState
+                  className="px-3 py-5"
+                  title="No borehole logs yet"
+                  description="Logs are stored per project. Open the Kazanchis project (YAF-2026-004) to see a worked example."
+                />
+              )}
               {boreholes.map((bh) => (
                 <button
                   key={bh.id}
@@ -225,7 +255,7 @@ export default function GeotechnicalModule({ selectedProjectId }: GeotechnicalMo
                         <th className="p-2.5 rounded-r">Description</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-slate-100 font-medium">
+                    <tbody className="divide-y divide-border-subtle font-medium">
                       {selectedBorehole.strataLayers?.map((layer: any) => (
                         <tr key={layer.id} className="hover:bg-bg transition-colors">
                           <td className="p-2.5 font-mono font-semibold text-brand whitespace-nowrap">
@@ -284,6 +314,13 @@ export default function GeotechnicalModule({ selectedProjectId }: GeotechnicalMo
             </div>
 
             <div className="space-y-2">
+              {anchorTests.length === 0 && (
+                <EmptyState
+                  className="px-3 py-5"
+                  title="No anchor tests yet"
+                  description="Open the Kazanchis project (YAF-2026-004) to see a passed Eurocode 7 pull-out test."
+                />
+              )}
               {anchorTests.map((at) => (
                 <button
                   key={at.id}
@@ -464,7 +501,7 @@ export default function GeotechnicalModule({ selectedProjectId }: GeotechnicalMo
                         <th className="p-2.5 rounded-r">Hold Time</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-slate-100 font-medium">
+                    <tbody className="divide-y divide-border-subtle font-medium">
                       {selectedAnchor.testSteps?.map((step: any) => (
                         <tr key={step.id} className="hover:bg-bg transition-colors">
                           <td className="p-2.5 font-semibold font-mono text-text-1">#{step.stepOrder}</td>

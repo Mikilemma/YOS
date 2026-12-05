@@ -378,7 +378,7 @@ export default function IncentiveManagementModule({
         ) : visibleStatements.length === 0 ? (
           <p className="p-5 text-sm text-text-2">No statements match this search or filter.</p>
         ) : (
-          <div className="divide-y divide-slate-100">
+          <div className="divide-y divide-border-subtle">
             {register.rows.map((statement) => {
               const instance = statement.approvalInstances[0];
               const currentStep = instance?.route.steps.find((step) => step.stepNo === instance.currentStep);

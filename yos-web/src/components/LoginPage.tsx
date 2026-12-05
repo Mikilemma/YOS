@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import Image from 'next/image';
 import ThemeToggle from './ThemeToggle';
 import {
@@ -114,12 +114,26 @@ export default function LoginPage({ onLoginSuccess }: LoginPageProps) {
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [serverUrl, setServerUrl] = useState(() => getApiBase());
   const [serverMessage, setServerMessage] = useState<string | null>(null);
   const [serverCheck, setServerCheck] = useState<{
     state: 'idle' | 'checking' | 'ok' | 'error';
     message?: string;
   }>({ state: 'idle' });
+
+  // A session that ended because its token expired leaves a one-time notice.
+  useEffect(() => {
+    try {
+      const saved = sessionStorage.getItem('yos_session_notice');
+      if (saved) {
+        setNotice(saved);
+        sessionStorage.removeItem('yos_session_notice');
+      }
+    } catch {
+      // Storage can be blocked; signing in still works.
+    }
+  }, []);
 
   const handleServerSave = (event: React.FormEvent) => {
     event.preventDefault();
@@ -274,6 +288,12 @@ export default function LoginPage({ onLoginSuccess }: LoginPageProps) {
                       required
                     />
                   </label>
+
+                  {notice && (
+                    <div role="status" aria-live="polite" className="rounded-xl border border-warning/40 bg-surface-2 px-4 py-3 text-sm text-warning">
+                      {notice}
+                    </div>
+                  )}
 
                   {error && (
                     <div role="alert" className="rounded-xl border border-border-strong bg-surface-2 px-4 py-3 text-sm text-danger">

@@ -778,7 +778,7 @@ export default function UserManagementModule({
                     <th className="p-3 text-right">Maximum (ETB)</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100">
+                <tbody className="divide-y divide-border-subtle">
                   {financialLimits.map((limit) => (
                     <tr key={limit.id}>
                       <td className="p-3 font-semibold text-text-1">{limit.role?.roleName || 'Unassigned'}</td>
@@ -1095,7 +1095,7 @@ export default function UserManagementModule({
                     <th className="p-3 text-center whitespace-nowrap min-w-[150px]">Actions</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100 font-medium">
+                <tbody className="divide-y divide-border-subtle font-medium">
                   {roles.map((r) => (
                     <tr key={r.id} className="hover:bg-bg transition-colors">
                       <td className="p-3 font-mono">
@@ -1799,7 +1799,7 @@ export default function UserManagementModule({
                       {grantedCount} of {modulePermissions.length} permissions granted
                     </span>
                   </summary>
-                  <div className="divide-y divide-slate-100">
+                  <div className="divide-y divide-border-subtle">
                     {modulePermissions.map((permission) => {
                       const grants = roleGrants
                         .map((grant, index) => ({ grant, index }))

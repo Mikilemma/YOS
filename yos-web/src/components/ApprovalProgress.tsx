@@ -85,7 +85,7 @@ export default function ApprovalProgress({
                     : state === 'current'
                       ? 'bg-brand text-on-brand'
                       : state === 'rejected'
-                        ? 'bg-surface-2 text-on-brand'
+                        ? 'bg-surface-2 text-text-1'
                         : 'bg-surface-3 text-text-2'
                 }`}>
                   {state === 'approved' ? <Check className="h-3.5 w-3.5" /> :

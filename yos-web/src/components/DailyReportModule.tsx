@@ -112,7 +112,7 @@ function IncentiveTagger({
           <Users className="w-3.5 h-3.5" />
           Incentive tagging
           {tagged.length > 0 && (
-            <span className="ml-1 rounded-md bg-surface-2 px-1.5 py-0.5 text-[10px] text-on-brand">
+            <span className="ml-1 rounded-md bg-surface-2 px-1.5 py-0.5 text-[10px] font-semibold text-text-1">
               {tagged.length}
             </span>
           )}
@@ -144,7 +144,7 @@ function IncentiveTagger({
               className="w-full rounded-lg border border-border-subtle py-1.5 pl-7 pr-2 text-[11px]"
             />
           </div>
-          <ul className="max-h-36 overflow-y-auto divide-y divide-slate-100 rounded-lg border border-border-subtle bg-surface-1">
+          <ul className="max-h-36 overflow-y-auto divide-y divide-border-subtle rounded-lg border border-border-subtle bg-surface-1">
             {filtered.slice(0, 20).map((u) => (
               <li key={u.id}>
                 <label className="flex cursor-pointer items-center gap-2 px-3 py-1.5 hover:bg-bg">
@@ -278,7 +278,7 @@ function ReportIncentivePanel({
           <Zap className="w-3.5 h-3.5" />
           Incentive entries
           {entries.length > 0 && (
-            <span className="ml-1 rounded-md bg-surface-2 px-1.5 py-0.5 text-[10px] text-on-brand">{entries.length}</span>
+            <span className="ml-1 rounded-md bg-surface-2 px-1.5 py-0.5 text-[10px] font-semibold text-text-1">{entries.length}</span>
           )}
         </span>
         {open ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
@@ -353,7 +353,7 @@ function ReportIncentivePanel({
                 type="button"
                 disabled={saving || !tags.some((t) => t.employeeIds.length)}
                 onClick={submitAmendment}
-                className="rounded-lg bg-surface-2 px-3 py-1.5 text-[11px] font-semibold text-on-brand disabled:opacity-40"
+                className="rounded-lg bg-surface-2 px-3 py-1.5 text-[11px] font-semibold text-text-1 hover:bg-selected disabled:opacity-40"
               >
                 {saving ? 'Saving…' : 'Save amendment'}
               </button>
@@ -704,7 +704,7 @@ export default function DailyReportModule({ projectId, onProjectChange, onDirty 
               <button
                 type="button"
                 onClick={() => void handleSubmit({preventDefault() {}} as React.FormEvent)}
-                className="rounded-lg bg-surface-2 px-3 py-1.5 text-xs font-semibold text-on-brand hover:bg-surface-2"
+                className="rounded-lg bg-surface-2 px-3 py-1.5 text-xs font-semibold text-text-1 hover:bg-selected"
               >
                 Submit anyway
               </button>

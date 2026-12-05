@@ -32,7 +32,7 @@ function timeAgo(iso: string) {
   return `${Math.floor(diff / 86400)}d ago`;
 }
 
-export default function NotificationBell() {
+export default function NotificationBell({ variant = 'surface' }: { variant?: 'surface' | 'brand' }) {
   const { isAuthenticated } = useAuth();
   const [notifications, setNotifications] = useState<Notification[]>([]);
   const [open, setOpen] = useState(false);
@@ -60,16 +60,23 @@ export default function NotificationBell() {
     return () => clearInterval(interval);
   }, [isAuthenticated]);
 
-  // Close on outside click
+  // Close on outside click or Escape
   useEffect(() => {
     if (!open) return;
-    const handler = (e: MouseEvent) => {
+    const onClick = (e: MouseEvent) => {
       if (panelRef.current && !panelRef.current.contains(e.target as Node)) {
         setOpen(false);
       }
     };
-    document.addEventListener('mousedown', handler);
-    return () => document.removeEventListener('mousedown', handler);
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false);
+    };
+    document.addEventListener('mousedown', onClick);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onClick);
+      document.removeEventListener('keydown', onKeyDown);
+    };
   }, [open]);
 
   const handleOpen = () => setOpen((v) => !v);
@@ -107,20 +114,33 @@ export default function NotificationBell() {
   return (
     <div className="relative" ref={panelRef}>
       <button
+        type="button"
         onClick={handleOpen}
         aria-label={`Notifications${unread ? ` — ${unread} unread` : ''}`}
-        className="relative p-1"
+        aria-expanded={open}
+        aria-haspopup="true"
+        aria-controls="notification-panel"
+        className={
+          variant === 'brand'
+            ? 'relative rounded-lg p-1.5 text-on-brand transition-colors hover:bg-on-brand-tint focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-on-brand'
+            : 'relative rounded-lg p-1.5 text-text-2 transition-colors hover:bg-surface-2 hover:text-brand focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand'
+        }
       >
-        <Bell className="w-5 h-5 text-on-brand" />
+        <Bell className="h-5 w-5" aria-hidden="true" />
         {unread > 0 && (
-          <span className="absolute -top-1 -right-1 flex h-4 w-4 items-center justify-center rounded-md bg-surface-20 text-[10px] font-semibold text-on-brand">
+          <span className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-md bg-danger px-1 text-[10px] font-semibold leading-none text-on-brand">
             {unread > 9 ? '9+' : unread}
           </span>
         )}
       </button>
 
       {open && (
-        <div className="absolute right-0 top-full z-50 mt-2 w-80 rounded-2xl border border-border-subtle bg-surface-1 shadow-2xl overflow-hidden">
+        <div
+          id="notification-panel"
+          role="region"
+          aria-label="Notifications"
+          className="absolute right-0 top-full z-50 mt-2 w-80 max-w-[calc(100vw-2rem)] overflow-hidden rounded-xl border border-border-subtle bg-surface-1 shadow-[var(--shadow-2)]"
+        >
           <div className="flex items-center justify-between border-b border-border-subtle px-4 py-3">
             <span className="text-xs font-semibold text-text-1">Notifications</span>
             {unread > 0 && (
@@ -135,17 +155,26 @@ export default function NotificationBell() {
             )}
           </div>
 
-          {notificationError && <p role="alert" className="border-b border-danger/30 bg-danger/5 px-4 py-2 text-[11px] text-danger">{notificationError}</p>}
+          {notificationError && (
+            <div role="alert" className="flex items-center justify-between gap-2 border-b border-danger/30 bg-danger/5 px-4 py-2 text-[11px] text-danger">
+              <span>{notificationError}</span>
+              <button type="button" onClick={() => void load()} className="shrink-0 font-semibold underline">
+                Retry
+              </button>
+            </div>
+          )}
 
-          <ul className="max-h-80 divide-y divide-slate-100 overflow-y-auto">
-            {!notificationError && notifications.length === 0 && (
-              <li className="p-4 text-center text-xs text-text-3">No notifications yet.</li>
+          <ul className="max-h-80 divide-y divide-border-subtle overflow-y-auto overscroll-contain">
+            {notifications.length === 0 && (
+              <li className="px-4 py-8 text-center text-xs text-text-2">
+                {notificationError ? 'Notifications could not be loaded.' : 'No notifications yet.'}
+              </li>
             )}
             {notifications.map((n) => (
               <li key={n.id}><button type="button" disabled={updatingReadState}
                 onClick={() => handleRead(n)}
                 className={`flex w-full cursor-pointer items-start gap-3 px-4 py-3 text-left transition-colors hover:bg-bg ${
-                  n.read ? 'opacity-60' : 'bg-surface-2/40'
+                  n.read ? 'opacity-60' : 'bg-surface-2'
                 }`}
               >
                 <span className="mt-0.5 shrink-0">

@@ -73,7 +73,7 @@ export async function authenticateToken(
   try {
     decoded = jwt.verify(token, JWT_SECRET) as AuthUser;
   } catch (err) {
-    res.status(403).json({ error: 'Invalid or expired token' });
+    res.status(401).json({ error: 'Invalid or expired token' });
     return;
   }
 
@@ -103,7 +103,7 @@ export async function optionalAuth(
     try {
       decoded = jwt.verify(token, JWT_SECRET) as AuthUser;
     } catch (e) {
-      res.status(403).json({ error: 'Invalid or expired token' });
+      res.status(401).json({ error: 'Invalid or expired token' });
       return;
     }
 

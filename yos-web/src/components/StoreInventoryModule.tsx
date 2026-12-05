@@ -246,7 +246,7 @@ export default function StoreInventoryModule({ selectedProjectId }: StoreInvento
                 <th className="p-3 text-center">Bin Card</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100 font-medium">
+            <tbody className="divide-y divide-border-subtle font-medium">
               {register.rows.map((item) => (
                 <tr key={item.id} className="hover:bg-bg transition-colors">
                   <td className="p-3">
@@ -355,7 +355,7 @@ export default function StoreInventoryModule({ selectedProjectId }: StoreInvento
                     <th className="p-2.5 whitespace-nowrap min-w-[120px]">Remarks</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100 font-medium">
+                <tbody className="divide-y divide-border-subtle font-medium">
                   {binCardHistory.movements?.map((m: any) => (
                     <tr key={m.id} className="hover:bg-bg transition-colors">
                       <td className="p-2.5 text-text-2 text-[11px] whitespace-nowrap">
